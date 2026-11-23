@@ -26,7 +26,7 @@
 #include "db/report.hpp"
 #include "debugger/breakpoint.hpp"
 #include "debugger/launch.hpp"
-#include "patterns/taint.hpp"
+#include "patterns/taint/taint.hpp"
 
 /**
  * @brief Find and load the TIL library containing the plugin format types
