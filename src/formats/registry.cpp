@@ -4,7 +4,6 @@
  */
 #include "format.hpp"
 #include "formats/vst2/vst2.hpp"
-#include "vst2_types_embed.h"
 #include "formats/vst3/vst3.hpp"
 #include "formats/clap/clap.hpp"
 #include "core/reverb.hpp"
@@ -71,11 +70,11 @@ static const bpt_spec_t kClapBpts[] = {
 	{ nullptr, false },
 };
 
-static const FormatModule kVst3 = { nullptr, &vst3::scan,
+static const FormatModule kVst3 = { &vst3::scan,
 	&vst3::label_factory, kVst3Bpts };
-static const FormatModule kVst2 = { RV_VST2_TYPES_SRC, &vst2::scan,
+static const FormatModule kVst2 = { &vst2::scan,
 	&vst2::label_entry, kVst2Bpts };
-static const FormatModule kClap = { nullptr, &clap::scan,
+static const FormatModule kClap = { &clap::scan,
 	&clap::label, kClapBpts };
 
 /**

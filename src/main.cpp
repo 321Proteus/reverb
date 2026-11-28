@@ -16,7 +16,6 @@
 #include "detect.hpp"
 #include "state.hpp"
 #include "cxx/vtable/reconstruct.hpp"
-#include "formats/types_embed.hpp"
 #include "frameworks/framework.hpp"
 #include "db/til/til.hpp"
 #include "frameworks/til.hpp"
@@ -45,23 +44,11 @@ static bool format_til(bool import) {
 static void load_types(rv::Interface iface, bool from_til) {
 	if (rv::get_loaded_types().has(iface)) return;
 
+	// The types come only from the type libraries (see rv::til::load)
 	if (!from_til) {
-		const char* decl_src = rv::get_types_decl(iface);
-
-		if (decl_src == nullptr) {
-			rv_log("No type declarations compiled in for %s",
-				rv::get_interface_name(iface));
-			return;
-		}
-
-		const uint32 first = get_ordinal_limit();
-
-		parse_decls(nullptr, rv::prepare_types_decl(decl_src).c_str(), msg, 0);
-
-		rv::reset_type_cache();
-
-		rv::til::group_local_types(
-			first, get_ordinal_limit(), rv::get_interface_name(iface));
+		rv_log("No type libraries for %s, no types loaded",
+			rv::get_interface_name(iface));
+		return;
 	}
 
 	rv::mark_types_loaded(iface);
