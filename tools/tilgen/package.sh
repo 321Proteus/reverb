@@ -38,7 +38,10 @@ import json, shutil, sys
 from pathlib import Path
 
 PROC_DIR = {"msvc64": "pc", "msvc32": "pc", "itanium64": "pc",
-            "itanium32": "pc"}
+            "itanium32": "pc",
+            "apple64": "pc",
+            "apple32": "pc",
+            "applearm64": "arm"}
 
 src, stage = Path(sys.argv[1]).resolve(), Path(sys.argv[2])
 entries = json.loads((src / "manifest.json").read_text())

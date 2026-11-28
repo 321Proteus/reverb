@@ -20,10 +20,13 @@ namespace rv::til {
 /** @brief The ABI the type libraries are built for, nullptr if there are none
  */
 static const char* get_til_abi() {
-	// Only x86 tils exist (they all live in til/pc); arm64 is not built yet
+	const bool is64 = inf_is_64bit();
+
+	// The tils live in the dir of their processor module (til/pc, til/arm)
+	if (inf_get_procname() == "arm")
+		return is64 && inf_get_filetype() == f_MACHO ? "applearm64" : nullptr;
 	if (inf_get_procname() != "metapc") return nullptr;
 
-	const bool is64 = inf_is_64bit();
 	switch (inf_get_filetype()) {
 	case f_PE:	  return is64 ? "msvc64" : "msvc32";
 	case f_ELF:	  return is64 ? "itanium64" : "itanium32";
@@ -70,6 +73,7 @@ static std::vector<TilEntry> search_tils(
 	user_dir += "/til";
 	dirs.add(user_dir);
 	dirs.add(user_dir + "/pc");
+	dirs.add(user_dir + "/arm");
 
 	scanner_t sc;
 	sc.name = req.name;

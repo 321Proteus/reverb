@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,10 +36,17 @@ class Abi:
     compiler: str = "msvc"       # IDA compiler profile: "msvc" or "gnu"
     cxx_prelude: str = ""        # prepended to every C++ probe
     cflags: tuple = ()           # host compiler flags: the dummy, host_includes
+    apple: bool = False          # Mach-O + libc++ (headers: the macOS SDK)
 
     @property
     def windows(self):
         return self.compiler == "msvc"
+
+    @property
+    def libstdcxx(self):
+        """libstdc++ (host GCC headers, check_gcc) rather than the Windows
+        or Apple ones"""
+        return self.compiler == "gnu" and not self.apple
 
 
 # <string> declares the std::pmr aliases with polymorphic_allocator
@@ -70,6 +78,27 @@ ABIS = {
     "itanium32": Abi("i686-linux-gnu", "Itanium x86 (Linux)", _ITANIUM_SUBST,
                      bits=32, dummy_cc=_HOST_CC, compiler="gnu",
                      cxx_prelude=_GNU_PRELUDE, cflags=("-m32",)),
+    # Mach-O x86_64, built on a Mac (the dummy needs Apple's clang); libc++
+    # and the C headers come from the macOS SDK (apple_includes)
+    "apple64": Abi("x86_64-apple-macosx", "Apple x64 (macOS)",
+                   (("__RV_API", ""), ("__RV_THISCALL", ""),
+                    ("__RV_ITANIUM_ONLY", ""), ("__RV_MAC_ONLY", "")),
+                   dummy_cc=("/usr/bin/clang",), compiler="gnu", apple=True,
+                   cflags=("-arch", "x86_64")),
+    # The SDK has no i386 libSystem: ld cannot link a dummy, so it is an
+    # object file (-c), which IDA also opens as Mach-O
+    "apple32": Abi("i386-apple-macosx", "Apple x86 (macOS)",
+                   (("__RV_API", ""), ("__RV_THISCALL", ""),
+                    ("__RV_ITANIUM_ONLY", ""), ("__RV_MAC_ONLY", "")),
+                   bits=32, dummy_cc=("/usr/bin/clang",), compiler="gnu",
+                   apple=True, cflags=("-arch", "i386", "-c")),
+    # Apple silicon: needs an ARM Mach-O database (IDA's `arm` processor) and
+    # lands in til/arm. Same Itanium-style C++ ABI as x64.
+    "applearm64": Abi("arm64-apple-macosx", "Apple arm64 (macOS)",
+                      (("__RV_API", ""), ("__RV_THISCALL", ""),
+                       ("__RV_ITANIUM_ONLY", ""), ("__RV_MAC_ONLY", "")),
+                      dummy_cc=("/usr/bin/clang",), compiler="gnu",
+                      apple=True, cflags=("-arch", "arm64")),
 }
 
 
@@ -132,6 +161,31 @@ UNDEF_IDA_KEYWORDS = (
     "__struct_ptr", "__swiftasync", "__swiftasynccall", "__swiftself",
     "__swiftthrows", "__tabform", "__tuple", "__udec", "__unused",
     "__usercall", "__userpurge")
+
+
+def apple_includes(sdk):
+    """libc++, Apple clang's builtin headers (stdbool.h, stddef.h, ...: not in
+    the SDK), then the C headers of a macOS SDK (xcrun --show-sdk-path)."""
+    sdk = Path(sdk)
+    if not (sdk / "usr/include/c++/v1").is_dir():
+        raise SystemExit(f"{sdk} is not a macOS SDK (no usr/include/c++/v1): "
+                         "pass --macsdk")
+    return [str(sdk / "usr/include/c++/v1"), clang_builtin_includes(),
+            str(sdk / "usr/include")]
+
+
+def clang_builtin_includes():
+    """Apple clang's on a Mac; elsewhere (the Docker image) the newest
+    /usr/lib/llvm-*/lib/clang/*/include (libclang-common-*-dev)."""
+    if shutil.which("/usr/bin/clang") and sys.platform == "darwin":
+        r = subprocess.run(["/usr/bin/clang", "-print-resource-dir"],
+                           capture_output=True, text=True, check=True)
+        return str(Path(r.stdout.strip()) / "include")
+    found = sorted(Path("/usr/lib").glob("llvm-*/lib/clang/*/include"))
+    if not found:
+        raise SystemExit("no clang builtin headers (stdbool.h, ...): "
+                         "install libclang-common-*-dev")
+    return str(found[-1])
 
 
 def host_includes(cxx, abi):
@@ -263,6 +317,9 @@ def parser_args(abi, lang, includes, defines=()):
     undef = UNDEF if ABIS[abi].windows else UNDEF + UNDEF_IDA_KEYWORDS
     args += [f"-U{u}" for u in undef]
     args += [f"-I{i}" for i in includes]
+    if ABIS[abi].apple:     # <CoreFoundation/CoreFoundation.h>: SDK frameworks
+        args += [f"-F{Path(i).parents[1]}/System/Library/Frameworks"
+                 for i in includes if i.endswith("/usr/include")]
     return " ".join(args)
 
 
@@ -330,13 +387,16 @@ class Session:
         import ida_ida
         if ABIS[abi].windows:
             cc, path, macros = self.ti.COMP_MS, MSVC_HEADER_PATH, MSVC_MACROS
+        elif ABIS[abi].apple:
+            # GNU_MACROS says __ELF__; clang's -target defines the Apple ones
+            cc, path, macros = self.ti.COMP_GNU, None, None
         else:
             cc, path, macros = self.ti.COMP_GNU, GNU_HEADER_PATH, GNU_MACROS
         ida_ida.inf_set_cc_id(cc)
         if ida_ida.inf_get_cc_id() != cc:
             raise SystemExit(f"cannot select the {ABIS[abi].compiler} "
                              "compiler")
-        if self.ti.get_c_macros() != macros:
+        if macros is not None and self.ti.get_c_macros() != macros:
             self.ti.set_c_header_path(path)
             self.ti.set_c_macros(macros)
 

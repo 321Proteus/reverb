@@ -145,7 +145,9 @@ class Juce:
         self.only = tuple(only)
         self.repo = Path(sdks) / "JUCE"
         self.vst3_sdk = Path(sdks) / "vst3sdk"
-        self.vst2_sdk = Path(sdks) / "VST_SDK_2.4"
+        self.vst2_sdk = next((Path(sdks) / n for n in ("VST_SDK_2.4", "vstsdk2.4")
+                              if (Path(sdks) / n).exists()),
+                             Path(sdks) / "VST_SDK_2.4")
         self.xwin = xwin
 
     def versions(self):
