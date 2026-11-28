@@ -78,23 +78,26 @@ ABIS = {
     "itanium32": Abi("i686-linux-gnu", "Itanium x86 (Linux)", _ITANIUM_SUBST,
                      bits=32, dummy_cc=_HOST_CC, compiler="gnu",
                      cxx_prelude=_GNU_PRELUDE, cflags=("-m32",)),
+    # Apple triples carry a deployment target: without one clang defaults per
+    # arch (i386 10.4, x86_64 ~10.6), which JUCE's juce_TargetPlatform.h
+    # rejects ("building for OS X 10.x is not supported")
     # Mach-O x86_64, built on a Mac (the dummy needs Apple's clang); libc++
     # and the C headers come from the macOS SDK (apple_includes)
-    "apple64": Abi("x86_64-apple-macosx", "Apple x64 (macOS)",
+    "apple64": Abi("x86_64-apple-macosx10.15", "Apple x64 (macOS)",
                    (("__RV_API", ""), ("__RV_THISCALL", ""),
                     ("__RV_ITANIUM_ONLY", ""), ("__RV_MAC_ONLY", "")),
                    dummy_cc=("/usr/bin/clang",), compiler="gnu", apple=True,
                    cflags=("-arch", "x86_64")),
     # The SDK has no i386 libSystem: ld cannot link a dummy, so it is an
     # object file (-c), which IDA also opens as Mach-O
-    "apple32": Abi("i386-apple-macosx", "Apple x86 (macOS)",
+    "apple32": Abi("i386-apple-macosx10.13", "Apple x86 (macOS)",
                    (("__RV_API", ""), ("__RV_THISCALL", ""),
                     ("__RV_ITANIUM_ONLY", ""), ("__RV_MAC_ONLY", "")),
                    bits=32, dummy_cc=("/usr/bin/clang",), compiler="gnu",
                    apple=True, cflags=("-arch", "i386", "-c")),
     # Apple silicon: needs an ARM Mach-O database (IDA's `arm` processor) and
     # lands in til/arm. Same Itanium-style C++ ABI as x64.
-    "applearm64": Abi("arm64-apple-macosx", "Apple arm64 (macOS)",
+    "applearm64": Abi("arm64-apple-macosx11.0", "Apple arm64 (macOS)",
                       (("__RV_API", ""), ("__RV_THISCALL", ""),
                        ("__RV_ITANIUM_ONLY", ""), ("__RV_MAC_ONLY", "")),
                       dummy_cc=("/usr/bin/clang",), compiler="gnu",
