@@ -28,8 +28,7 @@ OUT_ROOT = REPO / "build" / "tils"
 class Abi:
     triple: str
     title: str
-    # Placeholders of the hand-written format headers (see
-    # prepare_types_decl in src/formats/types_embed.hpp)
+    # Placeholders of the hand-written VST2 header (vst2_types.h)
     subst: tuple
     bits: int = 64               # the database must be this wide (see Session)
     dummy_cc: tuple = ()         # compilers that can make a database for it
@@ -127,12 +126,10 @@ def ensure_db(abi, root=OUT_ROOT.parent):
 
 
 def substitute(text, abi):
-    """The placeholder substitutions of prepare_types_decl for `abi`, except
-    that a disabling placeholder ("//") removes its whole declaration up to
-    the ';' instead of the rest of the line: a declaration clang-format
-    wrapped onto a second line would otherwise leave that line behind (the
-    runtime's prepare_types_decl has this problem; see the report).
-    This is what prepare_types_decl's gate_decls does at runtime."""
+    """The placeholders of the hand-written VST2 header (vst2_types.h) for
+    `abi`. A disabling placeholder ("//") removes its whole declaration up to
+    the ';', not the rest of the line: a declaration clang-format wrapped onto
+    a second line would otherwise leave that line behind."""
     for k, v in ABIS[abi].subst:
         if v == "//":
             text = re.sub(re.escape(k) + r"[^;]*;", "", text)
