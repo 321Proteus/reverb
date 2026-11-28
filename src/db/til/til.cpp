@@ -20,8 +20,16 @@ namespace rv::til {
 /** @brief The ABI the type libraries are built for, nullptr if there are none
  */
 static const char* get_til_abi() {
-	if (inf_get_filetype() != f_PE) return nullptr;
-	return inf_is_64bit() ? "msvc64" : "msvc32";
+	// Only x86 tils exist (they all live in til/pc); arm64 is not built yet
+	if (inf_get_procname() != "metapc") return nullptr;
+
+	const bool is64 = inf_is_64bit();
+	switch (inf_get_filetype()) {
+	case f_PE:	  return is64 ? "msvc64" : "msvc32";
+	case f_ELF:	  return is64 ? "itanium64" : "itanium32";
+	case f_MACHO: return is64 ? "apple64" : "apple32";
+	default:	  return nullptr;
+	}
 }
 
 /** @brief Collects the til files matching a request while IDA walks a directory
