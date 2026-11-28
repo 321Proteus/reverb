@@ -37,7 +37,8 @@ python3 - "$input" "$stage" <<'EOF'
 import json, shutil, sys
 from pathlib import Path
 
-PROC_DIR = {"msvc64": "pc", "msvc32": "pc", "itanium64": "pc"}
+PROC_DIR = {"msvc64": "pc", "msvc32": "pc", "itanium64": "pc",
+            "itanium32": "pc"}
 
 src, stage = Path(sys.argv[1]).resolve(), Path(sys.argv[2])
 entries = json.loads((src / "manifest.json").read_text())

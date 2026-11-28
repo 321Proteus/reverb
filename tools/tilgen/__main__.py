@@ -151,7 +151,7 @@ def main():
     if not core.ABIS[a.abi].windows:
         a.toolchain = core.check_gcc(a.cxx)
         if not a.sys_include:
-            a.sys_include = core.host_includes(a.cxx)
+            a.sys_include = core.host_includes(a.cxx, a.abi)
 
     if a.source in ("formats", "all"):
         sources.append(Formats(a.sdks, a.xwin, a.vst3, a.sys_include))

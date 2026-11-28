@@ -15,7 +15,7 @@ RUN if [ -n "$SNAPSHOT" ]; then \
         fi \
         && apt-get update \
         && apt-get install -y --no-install-recommends \
-        g++ \
+        g++ g++-multilib \
         gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 \
         git ca-certificates \
         libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev \

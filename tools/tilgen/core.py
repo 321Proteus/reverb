@@ -34,11 +34,20 @@ class Abi:
     dummy_cc: tuple = ()         # compilers that can make a database for it
     compiler: str = "msvc"       # IDA compiler profile: "msvc" or "gnu"
     cxx_prelude: str = ""        # prepended to every C++ probe
+    cflags: tuple = ()           # host compiler flags: the dummy, host_includes
 
     @property
     def windows(self):
         return self.compiler == "msvc"
 
+
+# <string> declares the std::pmr aliases with polymorphic_allocator
+# incomplete; IDA turns every alias into a type, which fails without this
+# (dozens of errors)
+_GNU_PRELUDE = "#include <memory_resource>\n"
+_ITANIUM_SUBST = (("__RV_API", ""), ("__RV_THISCALL", ""),
+                  ("__RV_ITANIUM_ONLY", ""), ("__RV_MAC_ONLY", "//"))
+_HOST_CC = ("cc", "gcc", "clang")
 
 # Adding an ABI is a row (the database must match its width: see Session).
 ABIS = {
@@ -53,14 +62,14 @@ ABIS = {
     # libstdc++ headers come from the host toolchain (host_includes); IDA's
     # clang also adds the newest GCC it finds itself, so that must be the same
     # one (check_gcc; tools/tilgen/run.sh pins it)
-    "itanium64": Abi("x86_64-linux-gnu", "Itanium x64 (Linux)",
-                     (("__RV_API", ""), ("__RV_THISCALL", ""),
-                      ("__RV_ITANIUM_ONLY", ""), ("__RV_MAC_ONLY", "//")),
-                     dummy_cc=("cc", "gcc", "clang"), compiler="gnu",
-                     # <string> declares the std::pmr aliases with
-                     # polymorphic_allocator incomplete; IDA turns every alias
-                     # into a type, which fails without this (dozens of errors)
-                     cxx_prelude="#include <memory_resource>\n"),
+    "itanium64": Abi("x86_64-linux-gnu", "Itanium x64 (Linux)", _ITANIUM_SUBST,
+                     dummy_cc=_HOST_CC, compiler="gnu",
+                     cxx_prelude=_GNU_PRELUDE),
+    # i386 has no thiscall/stdcall in the Itanium ABI: both stay empty. Needs
+    # the 32-bit multilib libstdc++ (g++-multilib)
+    "itanium32": Abi("i686-linux-gnu", "Itanium x86 (Linux)", _ITANIUM_SUBST,
+                     bits=32, dummy_cc=_HOST_CC, compiler="gnu",
+                     cxx_prelude=_GNU_PRELUDE, cflags=("-m32",)),
 }
 
 
@@ -80,7 +89,8 @@ def ensure_db(abi, root=OUT_ROOT.parent):
     d.mkdir(parents=True, exist_ok=True)
     src = d / "dummy.c"
     src.write_text("int main(void) { return 0; }\n")
-    subprocess.run([cc, "-o", str(exe), str(src)], check=True)
+    subprocess.run([cc, *ABIS[abi].cflags, "-o", str(exe), str(src)],
+                   check=True)
     return exe
 
 
@@ -124,9 +134,11 @@ UNDEF_IDA_KEYWORDS = (
     "__usercall", "__userpurge")
 
 
-def host_includes(cxx):
-    """The include dirs of the C++ compiler `cxx`, as it reports them."""
-    r = subprocess.run([cxx, "-E", "-x", "c++", "-v", "-"], input="",
+def host_includes(cxx, abi):
+    """The include dirs of the C++ compiler `cxx` for `abi` (-m32 gives the
+    multilib ones), as it reports them."""
+    r = subprocess.run([cxx, *ABIS[abi].cflags, "-E", "-x", "c++", "-v", "-"],
+                       input="",
                        capture_output=True, text=True, check=True)
     dirs, on = [], False
     for line in r.stderr.splitlines():
