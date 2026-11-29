@@ -67,7 +67,66 @@ struct embed_hint_t {
 struct factory_collector_t : public store_collector_t {
 	std::set<ea_t> globals; /**< Every global the function refers to */
 
+	/**
+	 * The 16 constant bytes a local held when it was passed to a call (call
+	 * site, local), such as the cid temporary of the `PClassInfo2`
+	 * constructor: `v2 = xmmword_X; PClassInfo2(&info, &v2, ...)`
+	 */
+	std::map<std::pair<ea_t, int>, val_t> wide_args;
+
 	factory_collector_t(const cfunc_t* f) : store_collector_t(f) {}
+
+	/**
+	 * @brief The 16 constant bytes last stored at the start of local @p var
+	 */
+	bool wide_value(int var, val_t& out) const {
+		if (auto w = wide_vars.find(var); w != wide_vars.end()) {
+			out = w->second;
+			return true;
+		}
+
+		// *(_OWORD *)v2 = xmmword_X, into a char array
+		for (auto it = stores.rbegin(); it != stores.rend(); ++it) {
+			if (it->loc.var != var || it->loc.off != 0) continue;
+			if (it->is_or || it->val.t != val_t::NUM || it->val.raw_len < 16)
+				return false;
+
+			out = it->val;
+			return true;
+		}
+
+		return false;
+	}
+
+	/**
+	 * @brief Records the 16-byte values of the locals passed to @p call
+	 */
+	void snapshot_args(cexpr_t* call) {
+		for (carg_t& a : *call->a) {
+			const call_arg_t r = read_call_arg(&a);
+			val_t v;
+			if (r.k == call_arg_t::VAR && wide_value(r.var, v))
+				wide_args[{ call->ea, r.var }] = v;
+		}
+	}
+
+	/**
+	 * @brief Tracks `v2 = xmmword_X` into a 16-byte local, which the stores
+	 * leave out
+	 */
+	void track_wide_var(cexpr_t* e) {
+		cexpr_t* lhs = strip_casts(e->x);
+		if (lhs->op != cot_var) return;
+
+		const int var = lhs->v.idx;
+		val_t v;
+		ea_t src;
+		if (lhs->type.get_size() == 16 && const_load(e->y, src) &&
+			read_const(src, 16, v))
+			wide_vars[var] = v;
+		else
+			wide_vars.erase(var);
+	}
 
 	/**
 	 * @brief Records the assignment @p e to the global @p lhs as a store
@@ -93,6 +152,7 @@ struct factory_collector_t : public store_collector_t {
 	int idaapi visit_expr(cexpr_t* e) override {
 
 		if (e->op == cot_obj) globals.insert(e->obj_ea);
+		if (e->op == cot_call && e->a != nullptr) snapshot_args(e);
 
 		if (e->op == cot_asg) {
 			cexpr_t* lhs = strip_casts(e->x);
@@ -100,10 +160,14 @@ struct factory_collector_t : public store_collector_t {
 				add_global_store(e, lhs);
 				return 0;
 			}
+			track_wide_var(e);
 		}
 
 		return store_collector_t::visit_expr(e);
 	}
+
+private:
+	std::map<int, val_t> wide_vars; /**<local -> its constant */
 };
 
 /**
@@ -449,9 +513,14 @@ void lower_class_info(factory_collector_t& col, const call_t& c,
 			if (a.k == call_arg_t::OBJ) {
 				if (get_bytes(raw, 16, a.ea) != 16) continue;
 
-			} else if (a.k == call_arg_t::VAR && uid != nullptr)
-				tuid_from_longs(*uid, com, raw);
-			else
+			} else if (a.k == call_arg_t::VAR) {
+				auto w = col.wide_args.find({ c.ea, a.var });
+				if (w != col.wide_args.end()) memcpy(raw, w->second.raw, 16);
+				else if (uid != nullptr)
+					tuid_from_longs(*uid, com, raw);
+				else
+					continue;
+			} else
 				continue;
 
 			col.stores.push_back(raw_store(at, raw, 16, c.ea));
@@ -481,6 +550,92 @@ void lower_class_info(factory_collector_t& col, const call_t& c,
 }
 
 /**
+ * @brief Whether @p vendor, @p url and @p email read like a `PFactoryInfo`
+ *
+ * Rejects strings that line up by chance: a URL as the vendor, a mangled name
+ * as the URL, an email without `@`.
+ */
+bool plausible_factory_info(
+	const qstring& vendor, const qstring& url, const qstring& email) {
+	auto mangled = [](const qstring& s) {
+		return strncmp(s.c_str(), "_Z", 2) == 0 ||
+			   strncmp(s.c_str(), "St", 2) == 0 ||
+			   strncmp(s.c_str(), "?", 1) == 0;
+	};
+
+	auto has = [](const qstring& s, const char* sub) {
+		return strstr(s.c_str(), sub) != nullptr;
+	};
+
+	if (vendor.empty() || has(vendor, "://") || mangled(vendor)) return false;
+	if (!url.empty() &&
+		(mangled(url) || has(url, " ") || (!has(url, ".") && !has(url, "/"))))
+		return false;
+
+	return email.empty() || has(email, "@");
+}
+
+/**
+ * @brief The text of a string argument: a literal, or a string in data
+ */
+bool str_arg(const call_arg_t& a, qstring& out) {
+	if (a.k == call_arg_t::STR) {
+		out = a.str;
+		return true;
+	}
+	out.clear();
+	return a.k == call_arg_t::OBJ && read_utf8(a.ea, out);
+}
+
+/**
+ * @brief Turns a call of the `PFactoryInfo` constructor into copies and
+ * stores
+ *
+ * The constructor takes `(this, vendor, url, email, flags)`, with three
+ * strings and flags no higher than `kUnicode`.
+ */
+void lower_factory_info(
+	factory_collector_t& col, const call_t& c, const layout_t& info) {
+	const std::vector<call_arg_t>& A = c.args;
+	if (A.size() != 5 || A[4].k != call_arg_t::NUM || A[4].num > 0x1F) return;
+
+	qstring str[3];
+	for (int i = 0; i < 3; i++)
+		if (!str_arg(A[i + 1], str[i])) return;
+	if (!plausible_factory_info(str[0], str[1], str[2])) return;
+
+	loc_t base;
+	if (A[0].k == call_arg_t::OBJ) base = loc_t{ GLOBAL_ROOT, int64(A[0].ea) };
+	else if (A[0].k == call_arg_t::VAR)
+		base = loc_t{ A[0].var, 0 };
+	else
+		return;
+
+	static const char* const STRS[] = { "vendor", "url", "email" };
+	for (int i = 0; i < 3; i++) {
+		const field_desc_t* f = info.find(STRS[i]);
+		if (f == nullptr) return;
+
+		const loc_t at{ base.var, base.off + f->off };
+		if (A[i + 1].k == call_arg_t::OBJ)
+			col.copies.push_back(copy_of(at, A[i + 1].ea, c.ea));
+		else {
+			store_t s;
+			s.loc = at;
+			s.ea = c.ea;
+			s.val.t = val_t::STR;
+			s.val.str = str[i];
+			col.copies.push_back(std::move(s));
+		}
+	}
+
+	if (const field_desc_t* f = info.find("flags"))
+		col.stores.push_back(num_store(
+			loc_t{ base.var, base.off + f->off }, f->sz, A[4].num, c.ea));
+	rv_log("  PFactoryInfo constructor called at %a", c.ea);
+}
+
+/**
  * @brief Lowers the calls of the function into stores
  *
  * Calls are in visit order, so the uid in effect is the last builder before
@@ -502,6 +657,7 @@ void lower_call_args(
 
 	for (const call_t& c : calls) {
 		if (match_uid_builder(c.args, uid)) have_uid = true;
+		if (have_info) lower_factory_info(col, c, info);
 		if (have_cls)
 			lower_class_info(col, c, cls, have_uid ? &uid : nullptr, com);
 	}
@@ -554,6 +710,16 @@ void find_factory_infos(
 
 		rv_log("  PFactoryInfo at %s", base_str(h).c_str());
 		resolve(col, layout, h);
+
+		qstring vendor, url, email;
+		str_field(h, "vendor", vendor);
+		str_field(h, "url", url);
+		str_field(h, "email", email);
+		if (!plausible_factory_info(vendor, url, email)) {
+			rv_log(
+				"  -> rejected: the strings do not read like a factory info");
+			continue;
+		}
 		out.push_back(std::move(h));
 	}
 }
@@ -628,11 +794,12 @@ std::vector<factory_struct_t> extract_factory_structs(cfunc_t* cf) {
 	}
 
 	find_class_infos(col, out);
-	if (!have_info) find_factory_infos(col, out); // anchor fallback
-	return out;
+	if (have_info) return out;
 
-	find_class_infos(col, out);
+	// anchor fallback
+	const size_t n = out.size();
 	find_factory_infos(col, out);
+	if (out.size() != n) return out;
 
 	// A PFactoryInfo on the stack, split into one lvar per member
 	factory_collector_t frame(cf);
