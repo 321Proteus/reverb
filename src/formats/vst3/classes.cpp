@@ -6,6 +6,7 @@
 #include "factory.hpp"
 #include "core/log.hpp"
 #include "cxx/vtable.hpp"
+#include "db/comments.hpp"
 #include "db/read.hpp"
 #include "db/type_name.hpp"
 #include "db/segments.hpp"
@@ -150,31 +151,6 @@ bool find_register_call(const std::vector<call_t>& calls,
 	}
 
 	return false;
-}
-
-/**
- * @brief Appends @p text to the function comment of @p ea unless it already
- * holds it
- */
-void add_func_cmt(ea_t ea, const qstring& text) {
-	qstring cur;
-	func_t* func = get_func(ea);
-
-	get_func_cmt(&cur, func, false);
-	if (cur.find(text) != qstring::npos) return;
-
-	if (!cur.empty()) cur.append('\n');
-	cur.append(text);
-	set_func_cmt(func, cur.c_str(), false);
-}
-
-/**
- * @brief Appends @p text to the comment at @p ea unless it already holds it
- */
-void add_cmt(ea_t ea, const qstring& text) {
-	qstring cur;
-	get_cmt(&cur, ea, false);
-	if (cur.find(text) == qstring::npos) append_cmt(ea, text.c_str(), false);
 }
 
 /**

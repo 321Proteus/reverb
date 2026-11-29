@@ -1,4 +1,6 @@
 target_sources(reverb PRIVATE
+    comments.cpp
+    comments.hpp
     func_iter.hpp
     members.cpp
     members.hpp
