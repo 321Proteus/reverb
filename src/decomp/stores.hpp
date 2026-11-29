@@ -198,10 +198,18 @@ struct store_collector_t : public ctree_visitor_t {
 	std::map<int, val_t> sse_low;  /**< SSE local -> value of its low 8 bytes */
 	std::map<int, val_t> var_vals; /**< Local -> address or literal it holds */
 	std::map<int, int> byte_src;   /**< `c = *src++`: c -> src */
-	std::vector<store_t> stores;   /**< Stores found, in visit order */
+	std::map<ea_t, bool> self_returning; /**< Callee -> returns its first arg */
+	std::vector<store_t> stores;		 /**< Stores found, in visit order */
 
 	/** Add what direct callees store through their first argument */
 	bool inline_calls = false;
+
+	/**
+	 * With #inline_calls, how many levels further down callees are inlined
+	 * too. 0 follows the direct callees only. The arguments are bound at every
+	 * level, so a base constructor chain called with constants resolves.
+	 */
+	int inline_depth = 0;
 
 	/**
 	 * Strings copied into objects: `strcpy` calls, inlined `strncpy` and copy
@@ -292,6 +300,13 @@ struct store_collector_t : public ctree_visitor_t {
 	 * argument, with the other parameters bound to the call's values.
 	 */
 	void inline_callee(cexpr_t* call);
+
+	/**
+	 * @brief With #inline_calls, whether @p e is a direct call of a function
+	 * that returns its first argument, such as a constructor on ARM Apple:
+	 * `v2 = Base::Base(this, ...)`; @p out receives where that argument points
+	 */
+	bool returns_first_arg(cexpr_t* e, loc_t& out);
 
 	/**
 	 * @brief Records an inlined `strncpy` indexing the source from the
