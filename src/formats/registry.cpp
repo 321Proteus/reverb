@@ -70,12 +70,11 @@ static const bpt_spec_t kClapBpts[] = {
 	{ nullptr, false },
 };
 
-static const FormatModule kVst3 = { &vst3::scan,
-	&vst3::label_factory, kVst3Bpts };
-static const FormatModule kVst2 = { &vst2::scan,
-	&vst2::label_entry, kVst2Bpts };
-static const FormatModule kClap = { &clap::scan,
-	&clap::label, kClapBpts };
+static const FormatModule kVst3 = { &vst3::scan, &vst3::label_factory,
+	kVst3Bpts };
+static const FormatModule kVst2 = { &vst2::scan, &vst2::label_entry,
+	kVst2Bpts };
+static const FormatModule kClap = { &clap::scan, &clap::label, kClapBpts };
 
 /**
  * @brief Table of format modules for scanning, labelling, and type
