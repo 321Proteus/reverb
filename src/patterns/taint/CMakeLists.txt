@@ -4,4 +4,8 @@ target_sources(reverb PRIVATE
     taint_seeds.cpp
     value.cpp
     value.hpp
+    walker.cpp
+    walker.hpp
+    library.cpp
+    library.hpp
 )
