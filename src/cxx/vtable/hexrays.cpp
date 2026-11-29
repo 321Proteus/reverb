@@ -226,8 +226,8 @@ ea_t virtual_tail_callee(ea_t fn, obj_tracker_t obj) {
 
 namespace rv::vtbl {
 
-void ctor_chain_leaves(
-	ea_t ctor_ea, int depth, std::set<ea_t>& seen, std::vector<ea_t>& out) {
+void ctor_chain_leaves(ea_t ctor_ea, int depth, std::set<ea_t>& seen,
+	std::vector<ea_t>& out, std::vector<ctor_leaf_t>* ctors, int hops) {
 	constexpr int MAX_CALLERS = 32;
 
 	if (!seen.insert(ctor_ea).second) return;
@@ -286,12 +286,13 @@ void ctor_chain_leaves(
 
 		if (!cfind.found || ctor_vtable(caller, self) == BADADDR) continue;
 		derived = true;
-		ctor_chain_leaves(f->start_ea, depth - 1, seen, out);
+		ctor_chain_leaves(f->start_ea, depth - 1, seen, out, ctors, hops + 1);
 	}
 
-	if (!derived && own != BADADDR &&
-		std::find(out.begin(), out.end(), own) == out.end())
-		out.push_back(own);
+	if (derived || own == BADADDR) return;
+
+	if (std::find(out.begin(), out.end(), own) == out.end()) out.push_back(own);
+	if (ctors != nullptr) ctors->push_back({ ctor_ea, own, hops });
 }
 
 } // namespace rv::vtbl
