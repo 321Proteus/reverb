@@ -67,7 +67,7 @@ static void add(const qstring& line, int src = -1) {
  * @brief Whether @p k is a row or a group
  */
 static bool is_row(report::entry_kind_t k) {
-	return k == report::ROW || k == report::GROUP;
+	return k == report::ROW || k == report::GROUP || k == report::ADDR;
 }
 
 /**
@@ -122,6 +122,7 @@ static void build() {
 		const int src = int(i);
 
 		switch (e.kind) {
+
 		case report::HEADING: {
 			if (!g_lines.empty()) add("");
 
@@ -131,7 +132,13 @@ static void build() {
 			w = key_width(i + 1, false);
 			break;
 		}
+
 		case report::ROW: add(row_line("    ", w, e.key, e.value), src); break;
+
+		case report::ADDR:
+			add(row_line("    ", w, e.key, report::addr_value(e.ea)), src);
+			break;
+
 		case report::GROUP:
 			open = g_open.count(i) != 0;
 			cw = key_width(i + 1, true);
@@ -139,6 +146,7 @@ static void build() {
 					e.value),
 				src);
 			break;
+
 		case report::CHILD:
 			if (open) add(row_line("      ", cw, e.key, e.value), src);
 			break;
@@ -265,6 +273,14 @@ void show() {
 	display_widget(g_widget, WOPN_DP_RIGHT | WOPN_RESTORE, "IDA View-A");
 }
 
+void refresh() {
+	if (g_viewer != nullptr) rebuild(g_viewer);
+}
+
+void on_visible(TWidget* w) {
+	if (w == g_widget) refresh();
+}
+
 void close() {
 	if (g_widget != nullptr) close_widget(g_widget, 0);
 	g_widget = nullptr;
@@ -273,6 +289,8 @@ void close() {
 	g_src.clear();
 	g_open.clear();
 }
+
+static bool g_refresh_pending = false;
 
 namespace {
 /**
@@ -302,7 +320,25 @@ struct show_req_t : public ui_request_t {
 	}
 };
 
+/**
+ * @brief UI request that refreshes the panel once the current event returned
+ */
+struct refresh_req_t : public ui_request_t {
+	bool idaapi run() override {
+		g_refresh_pending = false;
+		refresh();
+		return false;
+	}
+};
+
 } // namespace
+
+void refresh_later() {
+	if (g_viewer == nullptr || g_refresh_pending) return;
+
+	g_refresh_pending = true;
+	execute_ui_requests(new refresh_req_t, nullptr);
+}
 
 void show_later() {
 	g_open.clear(); // the entries were replaced, the indices mean nothing now

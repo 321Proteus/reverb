@@ -157,6 +157,11 @@ static ssize_t idaapi ui_event_cb(
 		return 0;
 	}
 
+	if (notification_code == ui_widget_visible) {
+		rv::panel::on_visible(va_arg(va, TWidget*)); // names may have changed
+		return 0;
+	}
+
 	if (notification_code != ui_database_inited) return 0;
 	const bool is_new = va_arg(va, int) != 0;
 
@@ -191,6 +196,11 @@ static ssize_t idaapi ui_event_cb(
 
 static ssize_t idaapi idb_event_cb(
 	void* user_data, int notification_code, va_list va) {
+
+	if (notification_code == idb_event::renamed) {
+		if (rv::report::has_addr(va_arg(va, ea_t))) rv::panel::refresh_later();
+		return 0;
+	}
 
 	const bool ready = (notification_code == idb_event::auto_empty_finally &&
 						   g_pending != pending_t::NONE) ||
