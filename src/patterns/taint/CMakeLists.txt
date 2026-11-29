@@ -8,4 +8,6 @@ target_sources(reverb PRIVATE
     walker.hpp
     library.cpp
     library.hpp
+    engine.cpp
+    engine.hpp
 )
