@@ -26,11 +26,14 @@ struct id_return_t {
  *
  * The callee is not checked, so `strcmp`, `memcmp` and inlined helpers all
  * count. Accepts `cmp() == 0` and `!cmp()` (the then-branch), `cmp() != 0` and
- * a bare `cmp()` (the else-branch, or the next statement when there is no else
- * and the then-branch returns null). Inlined compare loops count too, through
- * their result variable. In `A || B` every id matches the then-branch, in
- * `A && B` the id is conditional. The match must end in a return, possibly
- * behind a goto or a nested `if (other) return x;` (also conditional).
+ * a bare `cmp()` (the else-branch, or what follows the if when there is no
+ * else). The compare result may be held in a local assigned once (`v =
+ * strcmp(id, "a"); ... if (!v)`), and the return may be of a local assigned
+ * before the if (`result = &a; if (v) { ... } return result;`). Inlined compare
+ * loops count too, through their result variable. In `A || B` every id matches
+ * the then-branch, in `A && B` the id is conditional. The match must end in a
+ * return, possibly behind a goto or a nested `if (other) return x;` (also
+ * conditional).
  *
  * @param fn_ea Function to analyze
  * @param arg   Position of the compared argument

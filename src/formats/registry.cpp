@@ -4,11 +4,8 @@
  */
 #include "format.hpp"
 #include "formats/vst2/vst2.hpp"
-#include "vst2_types_embed.h"
 #include "formats/vst3/vst3.hpp"
-#include "vst3_types_embed.h"
 #include "formats/clap/clap.hpp"
-#include "clap_types_embed.h"
 #include "core/reverb.hpp"
 
 namespace rv {
@@ -73,12 +70,11 @@ static const bpt_spec_t kClapBpts[] = {
 	{ nullptr, false },
 };
 
-static const FormatModule kVst3 = { RV_VST3_TYPES_SRC, &vst3::scan,
-	&vst3::label_factory, kVst3Bpts };
-static const FormatModule kVst2 = { RV_VST2_TYPES_SRC, &vst2::scan,
-	&vst2::label_entry, kVst2Bpts };
-static const FormatModule kClap = { RV_CLAP_TYPES_SRC, &clap::scan,
-	&clap::label, kClapBpts };
+static const FormatModule kVst3 = { &vst3::scan, &vst3::label_factory,
+	kVst3Bpts };
+static const FormatModule kVst2 = { &vst2::scan, &vst2::label_entry,
+	kVst2Bpts };
+static const FormatModule kClap = { &clap::scan, &clap::label, kClapBpts };
 
 /**
  * @brief Table of format modules for scanning, labelling, and type

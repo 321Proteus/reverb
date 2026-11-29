@@ -10,16 +10,6 @@ function(rv_embed_header SRC_FILE VAR_NAME OUT_FILE)
     message(STATUS "Generated ${VAR_NAME}")
 endfunction()
 
-# Embeds ./types.h of the calling directory as RV_XYZ_TYPES_SRC
-# in xyz_types_embed.h
-function(rv_embed_types NAME)
-    rv_embed_header(
-        ${CMAKE_CURRENT_SOURCE_DIR}/types.h
-        RV_${NAME}_TYPES_SRC
-        ${RV_GENERATED_DIR}/${NAME}_types_embed.h
-    )
-endfunction()
-
 # The IDA SDK silences warnings with -w, which also disables -Werror
 # so we need to swap it for an equivalent that doesn't
 function(rv_enable_warnings TARGET)

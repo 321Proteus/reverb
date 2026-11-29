@@ -51,6 +51,8 @@ static void report_factory_info(const factory_struct_t& s) {
 }
 
 void scan() {
+	name_iids();
+
 	const ea_t gpf_ea = find_get_plugin_factory();
 	report::heading("VST3 factory", gpf_ea);
 	report::addr_row("GetPluginFactory", gpf_ea);

@@ -15,13 +15,14 @@ enum entry_kind_t : uchar {
 	ROW,	 /**< A key and its value */
 	GROUP,	 /**< A row that folds the CHILD rows right after it */
 	CHILD,	 /**< A row under a GROUP */
+	ADDR,	 /**< A row whose value is the name at `ea`, see addr_value() */
 };
 
 /** @brief One line of the report */
 struct report_entry_t {
 	entry_kind_t kind = ROW;
-	qstring key; /**< The title, for a heading */
-	qstring value;
+	qstring key;	   /**< The title, for a heading */
+	qstring value;	   /**< Unused for ADDR, which is read from the database */
 	ea_t ea = BADADDR; /**< Double-click destination */
 };
 
@@ -50,7 +51,14 @@ void group(const qstring& key, const qstring& value, ea_t ea = BADADDR);
 void child(const qstring& key, const qstring& value, ea_t ea = BADADDR);
 
 /** @brief Adds a row with the value `name (ea)`, jumping to @p ea; `(none)` for
- * BADADDR */
+ * BADADDR. The name is looked up whenever the row is shown, so it follows
+ * renaming and demangling */
 void addr_row(const qstring& key, ea_t ea);
+
+/** @return `name (ea)` for @p ea as it is named now (demangled, short form) */
+qstring addr_value(ea_t ea);
+
+/** @return Whether an ADDR row shows @p ea */
+bool has_addr(ea_t ea);
 
 } // namespace rv::report

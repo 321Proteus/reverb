@@ -57,4 +57,13 @@ void tuid_from_longs(const uint32 (&l)[4], bool com, uchar (&out)[16]);
  */
 void label_classes(cfunc_t* cf, const std::vector<factory_struct_t>& structs);
 
+/**
+ * @brief Names the interface ids of `iids.inc` found in data
+ * (`vst3_iid_IComponent`), so the `queryInterface` compares read by name
+ *
+ * Constants that have a name already, or sit inside another item, are left
+ * alone. They are typed `TUID` when the type is loaded.
+ */
+void name_iids();
+
 } // namespace rv::vst3
