@@ -71,13 +71,6 @@ static const taint::seed_spec_t kClapSeeds[] = {
 };
 // clang-format on
 
-static const FormatModule kVst3 = { RV_VST3_TYPES_SRC, &vst3::scan,
-	&vst3::label_factory, kVst3Seeds, qnumber(kVst3Seeds) };
-static const FormatModule kVst2 = { RV_VST2_TYPES_SRC, &vst2::scan,
-	&vst2::label_entry, kVst2Seeds, qnumber(kVst2Seeds) };
-static const FormatModule kClap = { RV_CLAP_TYPES_SRC, &clap::scan,
-	&clap::label, kClapSeeds, qnumber(kClapSeeds) };
-
 // vst2_<AEffect field>, _<uniqueID> in shell plugins, _impl behind wrappers
 static const bpt_spec_t kVst2Bpts[] = {
 	{ "*VSTPluginMain", true },
