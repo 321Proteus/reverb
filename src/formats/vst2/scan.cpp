@@ -82,7 +82,7 @@ static void find_candidates(std::set<ea_t>& funcs) {
 	rv_log("waiting for analysis of %s", buf);
 	auto_wait();
 
-	const bool arm64 = (inf_get_procname() == "arm") && inf_is_64bit();
+	const bool arm64 = (inf_get_procname() == "ARM") && inf_is_64bit();
 	int hits = 0;
 
 	for (int i = 0, n = get_func_qty(); i < n; i++) {

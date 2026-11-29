@@ -17,6 +17,7 @@
 #include <string>
 #include <typeinf.hpp>
 #include <vector>
+#include "core/util.hpp"
 
 namespace rv::til {
 
@@ -25,10 +26,12 @@ namespace rv::til {
 static const char* get_til_abi() {
 	const bool is64 = inf_is_64bit();
 
+	std::string procname = lower(inf_get_procname().c_str());
+
 	// The tils live in the dir of their processor module (til/pc, til/arm)
-	if (inf_get_procname() == "arm")
+	if (procname == "arm")
 		return is64 && inf_get_filetype() == f_MACHO ? "applearm64" : nullptr;
-	if (inf_get_procname() != "metapc") return nullptr;
+	if (procname != "metapc") return nullptr;
 
 	switch (inf_get_filetype()) {
 	case f_PE:	  return is64 ? "msvc64" : "msvc32";
