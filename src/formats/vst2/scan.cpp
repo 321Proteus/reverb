@@ -4,6 +4,7 @@
  */
 #include "core/log.hpp"
 #include "opcode.hpp"
+#include "db/names.hpp"
 #include "decomp/analysis.hpp"
 #include "cxx/vtable.hpp"
 #include "aeffect.hpp"
@@ -188,6 +189,9 @@ static void label_impls(const aeffect_hit_t& h, ea_t vtable, int64 object_off) {
 
 		if (!has_dummy_name(get_flags(impl))) {
 			get_ea_name(&nm, impl);
+			qstring role;
+			role.sprnt("vst2_%s_impl", field.c_str());
+			note_kept_role(impl, role.c_str());
 			rv_log("    %s -> %a: implementation keeps its name '%s'",
 				field.c_str(), impl, nm.c_str());
 			continue;
