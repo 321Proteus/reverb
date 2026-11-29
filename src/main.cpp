@@ -214,6 +214,18 @@ static ssize_t idaapi idb_event_cb(
 	return 0;
 }
 
+/**
+ * @brief Undoing or redoing a rename does not raise the `renamed` event, only
+ * the processor event that ends the undo
+ */
+static ssize_t idaapi idp_event_cb(
+	void* user_data, int notification_code, va_list va) {
+
+	if (notification_code == processor_t::ev_ending_undo)
+		rv::panel::refresh_later();
+	return 0;
+}
+
 static plugmod_t* idaapi init(void) {
 	if (!init_hexrays_plugin()) {
 		rv_log("Failed to initialize Hex-Rays plugin, skipping");
@@ -227,6 +239,7 @@ static plugmod_t* idaapi init(void) {
 
 	hook_to_notification_point(HT_UI, ui_event_cb, nullptr);
 	hook_to_notification_point(HT_IDB, idb_event_cb);
+	hook_to_notification_point(HT_IDP, idp_event_cb);
 	rv::panel::init();
 	rv::debug::init();
 
@@ -240,6 +253,7 @@ static void idaapi term(void) {
 	rv::panel::term();
 	unhook_from_notification_point(HT_UI, ui_event_cb);
 	unhook_from_notification_point(HT_IDB, idb_event_cb);
+	unhook_from_notification_point(HT_IDP, idp_event_cb);
 	term_hexrays_plugin();
 }
 
