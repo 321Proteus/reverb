@@ -48,6 +48,20 @@ static bool matches(const func_type_data_t& ft, const seed_spec_t& s) {
 	return o.is_ptr() && derives(o.get_pointed_object(), s.owner);
 }
 
+std::vector<const dir_spec_t*> find_dirs(InterfaceSet is) {
+	std::vector<const dir_spec_t*> out;
+
+	is.for_each([&](Interface iface) {
+		const FormatModule* m = get_format_module(iface);
+		if (m == nullptr) return;
+
+		for (size_t i = 0; i < m->n_dirs; i++)
+			out.push_back(&m->dirs[i]);
+	});
+
+	return out;
+}
+
 std::vector<seed_t> find_seeds(InterfaceSet is) {
 	std::vector<const seed_spec_t*> specs;
 	is.for_each([&](Interface iface) {

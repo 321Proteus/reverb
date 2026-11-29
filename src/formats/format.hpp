@@ -24,6 +24,8 @@ typedef struct {
 	const taint::seed_spec_t*
 		seeds;		/**< Functions introducing audio signal input or output */
 	size_t n_seeds; /**< The total number of taint seeds */
+	const taint::dir_spec_t* dirs; /**< Members holding output buffers */
+	size_t n_dirs;				   /**< The total number of output members */
 } FormatModule;
 
 /**

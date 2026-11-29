@@ -27,6 +27,17 @@ struct seed_spec_t {
 	const char* reason;	  ///< e.g. "VST2 process inputs"
 };
 
+/**
+ * @brief A struct member holding output buffers, declared per format
+ *
+ * Seeds like ProcessData carry inputs and outputs together. Loading @p member
+ * of @p owner marks the loaded pointer as an output.
+ */
+struct dir_spec_t {
+	const char* owner;	///< struct name, compared like seed_spec_t::arg_type
+	const char* member; ///< member holding the output buffers
+};
+
 /** @brief a single taint seed */
 struct seed_t {
 	ea_t func = BADADDR;			   ///< the tainted function
@@ -36,7 +47,10 @@ struct seed_t {
 // Functions whose applied prototype matches a spec of the detected formats
 std::vector<seed_t> find_seeds(InterfaceSet is);
 
-// Find the seeds (propagation follows in a later step)
+// The output members of the detected formats
+std::vector<const dir_spec_t*> find_dirs(InterfaceSet is);
+
+// Find the seeds and propagate their taint through the calls
 void run(InterfaceSet is);
 
 } // namespace rv::taint

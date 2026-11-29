@@ -10,6 +10,7 @@
 #include "formats/clap/clap.hpp"
 #include "clap_types_embed.h"
 #include "core/reverb.hpp"
+#include <iterator>
 
 namespace rv {
 
@@ -71,6 +72,12 @@ static const taint::seed_spec_t kClapSeeds[] = {
 };
 // clang-format on
 
+// Members of the seed structs that hold the output buffers
+static const taint::dir_spec_t kVst2Dirs[] = { { "VstVariableIo", "outputs" } };
+static const taint::dir_spec_t kVst3Dirs[] = { { "ProcessData", "outputs" } };
+static const taint::dir_spec_t kClapDirs[] = { { "clap_process",
+	"audio_outputs" } };
+
 // vst2_<AEffect field>, _<uniqueID> in shell plugins, _impl behind wrappers
 static const bpt_spec_t kVst2Bpts[] = {
 	{ "*VSTPluginMain", true },
@@ -108,11 +115,14 @@ static const bpt_spec_t kClapBpts[] = {
 };
 
 static const FormatModule kVst3 = { RV_VST3_TYPES_SRC, &vst3::scan,
-	&vst3::label_factory, kVst3Bpts };
+	&vst3::label_factory, kVst3Bpts, kVst3Seeds, std::size(kVst3Seeds),
+	kVst3Dirs, std::size(kVst3Dirs) };
 static const FormatModule kVst2 = { RV_VST2_TYPES_SRC, &vst2::scan,
-	&vst2::label_entry, kVst2Bpts };
+	&vst2::label_entry, kVst2Bpts, kVst2Seeds, std::size(kVst2Seeds),
+	kVst2Dirs, std::size(kVst2Dirs) };
 static const FormatModule kClap = { RV_CLAP_TYPES_SRC, &clap::scan,
-	&clap::label, kClapBpts };
+	&clap::label, kClapBpts, kClapSeeds, std::size(kClapSeeds), kClapDirs,
+	std::size(kClapDirs) };
 
 /**
  * @brief Table of format modules for scanning, labelling, and type
