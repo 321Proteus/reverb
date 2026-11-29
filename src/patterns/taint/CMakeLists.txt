@@ -1,4 +1,6 @@
 target_sources(reverb PRIVATE
+    annotate.cpp
+    annotate.hpp
     taint.cpp
     taint.hpp
     taint_seeds.cpp

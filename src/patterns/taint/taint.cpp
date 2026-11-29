@@ -1,4 +1,5 @@
 #include "taint.hpp"
+#include "annotate.hpp"
 #include "engine.hpp"
 #include "core/log.hpp"
 #include "decomp/analysis.hpp"
@@ -72,6 +73,7 @@ void run(InterfaceSet is) {
 
 	eng.run();
 	log_results(eng);
+	annotate(eng, seeds);
 }
 
 } // namespace rv::taint
