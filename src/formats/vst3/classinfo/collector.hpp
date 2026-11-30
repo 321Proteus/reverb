@@ -112,10 +112,32 @@ struct factory_collector_t : public store_collector_t {
 				add_global_store(e, lhs);
 				return 0;
 			}
+			if (add_wide_store(e)) return 0;
 			track_wide_var(e);
 		}
 
 		return store_collector_t::visit_expr(e);
+	}
+
+	/**
+	 * @brief Records `*(__m128i *)a3 = v12` with v12 holding 16 constant bytes,
+	 * `v12 = _mm_loadu_si128(&xmmword_X)` (the cid of DPF's `getClassInfo`)
+	 */
+	bool add_wide_store(cexpr_t* e) {
+		const cexpr_t* rhs = strip_casts(e->y);
+		if (rhs->op != cot_var) return false;
+
+		auto w = wide_vars.find(rhs->v.idx);
+		store_t s;
+		if (w == wide_vars.end() || !fold_lvalue(e->x, &alias, s.loc, s.size) ||
+			s.size != 16)
+			return false;
+
+		s.val = w->second;
+		s.ea = e->ea;
+		s.text = expr_str(e, cf);
+		stores.push_back(std::move(s));
+		return true;
 	}
 
 private:

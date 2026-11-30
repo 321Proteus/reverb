@@ -4,6 +4,7 @@
  */
 #include "layout.hpp"
 #include "db/type_name.hpp"
+#include <iterator>
 
 namespace rv::vst3 {
 
@@ -27,6 +28,7 @@ constexpr const char* CLASS_INFO_MEMBERS[] = { "cid", "cardinality", "category",
 constexpr const char* KNOWN_CATEGORIES[] = {
 	"Audio Module Class",
 	"Component Controller Class",
+	"Plugin Compatibility Class",
 	"Test Class",
 };
 
@@ -40,6 +42,10 @@ bool class_info_layout(layout_t& out) {
 bool factory_info_layout(layout_t& out) {
 	return load_layout(
 		vst3_type("PFactoryInfo").c_str(), FACTORY_INFO_MEMBERS, out);
+}
+
+std::vector<const char*> known_categories() {
+	return { std::begin(KNOWN_CATEGORIES), std::end(KNOWN_CATEGORIES) };
 }
 
 bool is_known_category(const qstring& s) {

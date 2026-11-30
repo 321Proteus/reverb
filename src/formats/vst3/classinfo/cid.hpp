@@ -38,6 +38,16 @@ store_t raw_store(loc_t at, const uchar* raw, int size, ea_t ea);
 bool match_uid_builder(const std::vector<call_arg_t>& a, uint32 (&l)[4]);
 
 /**
+ * @brief The 16 bytes of the class id in the global at @p ea
+ *
+ * A global the file leaves empty (`.bss`) is looked up in the static
+ * initializer that fills it.
+ *
+ * @param com Windows (`COM_COMPATIBLE`) TUID layout
+ */
+bool global_tuid(ea_t ea, bool com, uchar (&out)[16]);
+
+/**
  * @brief The class id of @p s as 32 hex digits, empty if it is not constant
  */
 qstring cid_hex(const factory_struct_t& s);

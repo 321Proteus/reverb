@@ -183,7 +183,7 @@ void lower_class_info(factory_collector_t& col, const call_t& c,
 			uchar raw[16] = {};
 
 			if (a.k == call_arg_t::OBJ) {
-				if (get_bytes(raw, 16, a.ea) != 16) continue;
+				if (!global_tuid(a.ea, com, raw)) continue;
 
 			} else if (a.k == call_arg_t::VAR) {
 				auto w = col.wide_args.find({ c.ea, a.var });

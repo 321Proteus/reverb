@@ -11,9 +11,13 @@
 #include "cxx/vtable/apply.hpp"
 #include "cxx/vtable/hexrays.hpp"
 #include "db/read.hpp"
+#include "db/segments.hpp"
 #include "db/types.hpp"
 #include "db/type_name.hpp"
 #include "decomp/call.hpp"
+#include <algorithm>
+#include <map>
+#include <memory>
 #include <set>
 #include <typeinf.hpp>
 #include <utility>
@@ -175,10 +179,81 @@ void resolve(const factory_collector_t& col, const layout_t& layout,
 }
 
 /**
+ * @brief The blocks around each store and call of a function, outermost first
+ */
+struct block_paths_t : public ctree_visitor_t {
+	std::map<ea_t, std::vector<const citem_t*>> paths;
+
+	block_paths_t() : ctree_visitor_t(CV_PARENTS) {}
+
+	int idaapi visit_expr(cexpr_t* e) override {
+		if ((e->op != cot_asg && e->op != cot_call) || e->ea == BADADDR ||
+			paths.count(e->ea) != 0)
+			return 0;
+
+		std::vector<const citem_t*> p;
+		for (const citem_t* it : parents)
+			if (it != nullptr && it->op == cit_block) p.push_back(it);
+		paths.emplace(e->ea, std::move(p));
+		return 0;
+	}
+
+	/**
+	 * @brief Whether the store at @p s runs on the way to the one at @p c: it
+	 * sits in a block around @p c, not in a branch of its own
+	 *
+	 * A store not found here, from an inlined callee, is on every path.
+	 */
+	bool on_path(ea_t s, ea_t c) const {
+		auto ps = paths.find(s), pc = paths.find(c);
+		if (ps == paths.end() || pc == paths.end()) return true;
+
+		const auto &a = ps->second, &b = pc->second;
+		return a.size() <= b.size() &&
+			   std::equal(a.begin(), a.end(), b.begin());
+	}
+};
+
+/** @brief The text of a string store or copy */
+bool store_text(const store_t& s, qstring& out) {
+	if (s.val.t == val_t::STR) {
+		out = s.val.str;
+		return true;
+	}
+	return s.val.t == val_t::ADDR && read_utf8(s.val.ea, out);
+}
+
+/**
+ * @brief The category strings written to @p h, one store each
+ */
+std::vector<std::pair<qstring, ea_t>> category_stores(
+	const factory_collector_t& col, const factory_struct_t& h, int64 cat_off) {
+	std::vector<std::pair<qstring, ea_t>> out;
+
+	for (const auto* v : { &col.copies, &col.stores })
+		for (const store_t& s : *v) {
+			qstring t;
+			if (s.loc.var != h.root || s.loc.off != h.base_off + cat_off ||
+				!store_text(s, t) || !is_known_category(t))
+				continue;
+
+			bool dup = false;
+			for (const auto& [o, ea] : out)
+				dup |= o == t;
+			if (!dup) out.emplace_back(t, s.ea);
+		}
+	return out;
+}
+
+/**
  * @brief Finds the `PClassInfo2` structs by their `cardinality` store
  *
  * `cardinality` is `kManyInstances` in practice, which makes it the magic. A
  * plain `INT_MAX` store is rejected when the category is not a constant string.
+ *
+ * Classes written to the same place in different branches, such as the `info`
+ * argument of `getClassInfo` (DPF), are split by their category store: each
+ * keeps the stores on the way to it.
  */
 void find_class_infos(
 	const factory_collector_t& col, std::vector<factory_struct_t>& out) {
@@ -186,8 +261,10 @@ void find_class_infos(
 	layout_t layout;
 	if (!class_info_layout(layout)) return;
 	const int64 card_off = layout.find("cardinality")->off;
+	const int64 cat_off = layout.find("category")->off;
 
 	std::set<std::pair<int, int64>> seen;
+	std::unique_ptr<block_paths_t> blocks;
 
 	for (const store_t& m : col.stores) {
 		if (m.is_or || m.val.t != val_t::NUM || m.size < 4 ||
@@ -202,6 +279,41 @@ void find_class_infos(
 
 		rv_log("  cardinality store at %a: PClassInfo2 at %s", m.ea,
 			base_str(h).c_str());
+
+		const auto cats = category_stores(col, h, cat_off);
+		if (cats.size() > 1 && col.cf != nullptr) {
+			if (blocks == nullptr) {
+				blocks = std::make_unique<block_paths_t>();
+				blocks->apply_to(&const_cast<cfunc_t*>(col.cf)->body, nullptr);
+			}
+
+			for (const auto& [cat, ea] : cats) {
+				factory_collector_t sub = col;
+				auto keep = [&](std::vector<store_t>& v) {
+					v.erase(std::remove_if(v.begin(), v.end(),
+								[&](const store_t& s) {
+									return !blocks->on_path(s.ea, ea);
+								}),
+						v.end());
+				};
+				keep(sub.stores);
+				keep(sub.copies);
+
+				factory_struct_t b = h;
+				resolve(sub, layout, b);
+
+				qstring got;
+				if (!str_field(b, "category", got) || got != cat) {
+					rv_log("  -> branch of \"%s\" at %a: category not resolved",
+						cat.c_str(), ea);
+					continue;
+				}
+				rv_log("  -> branch of \"%s\" at %a", cat.c_str(), ea);
+				out.push_back(std::move(b));
+			}
+			continue;
+		}
+
 		resolve(col, layout, h);
 
 		// Rejects a plain INT_MAX stored in the same function
@@ -211,6 +323,48 @@ void find_class_infos(
 			continue;
 		}
 		out.push_back(std::move(h));
+	}
+}
+
+/**
+ * @brief Links the class infos in globals to the create function stored
+ * beside their copy, as JUCE 8 fills its class table:
+ *
+ *     qmemcpy(classEntries, &componentClass, sizeof(...));  // PClassInfo2
+ *     ...                                                   // PClassInfoW
+ *     qword_13306B0 = &lambda::_FUN;     // createFunction, +1136
+ *
+ * The create function is the nearest code address stored after the copy.
+ */
+void link_entries(const factory_collector_t& col, int info_size,
+	std::vector<factory_struct_t>& out) {
+	constexpr int64 MAX_ENTRY = 4096;
+
+	for (factory_struct_t& h : out) {
+		if (h.root != GLOBAL_ROOT || h.create != BADADDR) continue;
+
+		for (const store_t& c : col.copies) {
+			if (c.loc.var != GLOBAL_ROOT || c.val.t != val_t::ADDR ||
+				c.val.ea != ea_t(h.base_off))
+				continue;
+
+			const store_t* best = nullptr;
+			for (const store_t& s : col.stores) {
+				const int64 d = s.loc.off - c.loc.off;
+				if (s.loc.var != GLOBAL_ROOT || s.val.t != val_t::ADDR ||
+					d < info_size || d >= MAX_ENTRY || !is_code_addr(s.val.ea))
+					continue;
+				if (best == nullptr || s.loc.off < best->loc.off) best = &s;
+			}
+			if (best == nullptr) continue;
+
+			h.create = best->val.ea;
+			h.create_site = best->ea;
+			rv_log("  class info %a copied to %a, create function %a at +%lld",
+				ea_t(h.base_off), ea_t(c.loc.off), h.create,
+				(long long)(best->loc.off - c.loc.off));
+			break;
+		}
 	}
 }
 
@@ -339,6 +493,7 @@ std::vector<factory_struct_t> extract_factory_structs(cfunc_t* cf) {
 	}
 
 	find_class_infos(col, out);
+	if (layout_t cls; class_info_layout(cls)) link_entries(col, cls.size, out);
 	if (have_info) return out;
 
 	// anchor fallback

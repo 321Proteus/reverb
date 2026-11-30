@@ -4,6 +4,8 @@ target_sources(reverb PRIVATE
     classinfo/cid.cpp
     classinfo/cid.hpp
     classinfo/collector.hpp
+    classinfo/discover.cpp
+    classinfo/discover.hpp
     classinfo/layout.cpp
     classinfo/layout.hpp
     classinfo/link.cpp

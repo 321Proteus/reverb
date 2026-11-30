@@ -93,7 +93,9 @@ void apply_class(const class_rec_t& r, const qstring& fname) {
 	add_func_cmt(r.create, c);
 
 	qstring site;
-	site.sprnt("registerClass: %s (%s)", r.name.c_str(), r.category.c_str());
+	site.sprnt("%s: %s (%s)",
+		r.callee != BADADDR ? "registerClass" : "VST3 class entry",
+		r.name.c_str(), r.category.c_str());
 	add_cmt(r.call_ea, site);
 
 	if (r.callee != BADADDR && !in_extern_seg(r.callee) &&
@@ -112,6 +114,13 @@ void apply_class(const class_rec_t& r, const qstring& fname) {
  * found, null otherwise
  */
 void report_class(const class_rec_t& r, const char* missing) {
+	// one line per class, for test/test.py
+	qstring create = "?", via = "?";
+	if (r.create != BADADDR) create.sprnt("%a", r.create);
+	if (r.found_in != BADADDR) get_short_name(&via, r.found_in);
+	rv_log("VST3 class: cid=%s category=\"%s\" name=\"%s\" create=%s via=%s",
+		r.cid.empty() ? "?" : r.cid.c_str(), r.category.c_str(), r.name.c_str(),
+		create.c_str(), via.c_str());
 
 	qstring title;
 	title.sprnt("VST3 class \"%s\"", r.name.empty() ? "?" : r.name.c_str());
@@ -139,18 +148,40 @@ void report_class(const class_rec_t& r, const char* missing) {
 
 } // namespace
 
-void label_classes(cfunc_t* cf, const std::vector<factory_struct_t>& structs) {
-	if (!cf) return;
+void label_classes(const std::vector<class_src_t>& srcs) {
+	// key -> position in found
+	std::map<qstring, size_t> by_key;
+	std::vector<std::pair<const factory_struct_t*, const class_src_t*>> found;
 
-	call_collector_t cc;
-	cc.apply_to(&cf->body, nullptr);
+	for (const class_src_t& src : srcs)
+		for (const factory_struct_t& s : src.structs) {
+			if (!s.type || strcmp(s.type, "PClassInfo2") != 0) continue;
+
+			qstring key = cid_hex(s);
+			if (key.empty()) {
+				qstring cat, name;
+				str_field(s, "category", cat);
+				str_field(s, "name", name);
+				key.sprnt("%s/%s", cat.c_str(), name.c_str());
+			}
+
+			auto it = by_key.find(key);
+			if (it == by_key.end()) {
+				by_key.emplace(key, found.size());
+				found.emplace_back(&s, &src);
+			} else if (s.fields.size() > found[it->second].first->fields.size())
+				found[it->second] = { &s, &src }; // the richer one
+		}
+
+	std::map<const class_src_t*, call_collector_t> calls;
 
 	std::vector<class_rec_t> recs, unmatched;
-	for (const factory_struct_t& s : structs) {
-		if (!s.type || strcmp(s.type, "PClassInfo2") != 0) continue;
+	for (const auto& [sp, src] : found) {
+		const factory_struct_t& s = *sp;
 
 		class_rec_t r;
 		r.s = &s;
+		r.found_in = src->cf->entry_ea;
 		str_field(s, "name", r.name);
 		str_field(s, "category", r.category);
 		r.cid = cid_hex(s);
@@ -166,7 +197,16 @@ void label_classes(cfunc_t* cf, const std::vector<factory_struct_t>& structs) {
 			continue;
 		}
 
-		if (!find_register_call(cc.calls, s, r)) {
+		auto cc = calls.find(src);
+		if (cc == calls.end()) {
+			cc = calls.emplace(src, call_collector_t()).first;
+			cc->second.apply_to(&src->cf->body, nullptr);
+		}
+
+		if (s.create != BADADDR && ensure_func(s.create) != nullptr) {
+			r.create = resolve_thunk(s.create);
+			r.call_ea = s.create_site;
+		} else if (!find_register_call(cc->second.calls, s, r)) {
 			rv_log("class \"%s\" [%s]: no registerClass call found",
 				r.name.c_str(), r.category.c_str());
 			unmatched.push_back(std::move(r));
@@ -224,7 +264,8 @@ void label_classes(cfunc_t* cf, const std::vector<factory_struct_t>& structs) {
 	for (const class_rec_t& r : recs)
 		report_class(r, nullptr);
 
-	mark_cfunc_dirty(cf->entry_ea);
+	for (const class_src_t& src : srcs)
+		mark_cfunc_dirty(src.cf->entry_ea);
 }
 
 } // namespace rv::vst3

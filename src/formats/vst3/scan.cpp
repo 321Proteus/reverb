@@ -6,6 +6,7 @@
 #include "decomp/analysis.hpp"
 #include "classes.hpp"
 #include "iids.hpp"
+#include "classinfo/discover.hpp"
 #include "classinfo/writer.hpp"
 #include "ui/report.hpp"
 #include "vst3.hpp"
@@ -64,23 +65,43 @@ void scan() {
 		return;
 	}
 
-	cfuncptr_t cf = decompile_at(gpf_ea);
-	if (cf == nullptr) return;
+	std::vector<class_src_t> srcs;
 
-	const auto structs = extract_factory_structs(cf);
-	rv_log("Found %u factory structs in GetPluginFactory",
-		unsigned(structs.size()));
+	if (cfuncptr_t cf = decompile_at(gpf_ea); cf != nullptr) {
+		auto structs = extract_factory_structs(cf);
+		rv_log("Found %u factory structs in GetPluginFactory",
+			unsigned(structs.size()));
 
-	bool have_info = false;
-	for (const factory_struct_t& s : structs) {
-		if (s.type != nullptr && strcmp(s.type, "PFactoryInfo") == 0) {
-			report_factory_info(s);
-			have_info = true;
+		bool have_info = false;
+		for (const factory_struct_t& s : structs) {
+			if (s.type != nullptr && strcmp(s.type, "PFactoryInfo") == 0) {
+				report_factory_info(s);
+				have_info = true;
+			}
 		}
+
+		if (!have_info) report::row("PFactoryInfo", "(not found)");
+		srcs.push_back({ cf, std::move(structs) });
 	}
 
-	if (!have_info) report::row("PFactoryInfo", "(not found)");
+	// The class infos written elsewhere: JUCE's getClassEntries, the
+	// getClassInfo methods of DPF and Rust
+	for (const ea_t f : category_users()) {
+		if (f == gpf_ea) continue;
 
-	label_classes(cf, structs);
+		cfuncptr_t cf = decompile_at(f);
+		if (cf == nullptr) continue;
+
+		std::vector<factory_struct_t> classes;
+		for (factory_struct_t& s : extract_factory_structs(cf))
+			if (s.type != nullptr && strcmp(s.type, "PClassInfo2") == 0)
+				classes.push_back(std::move(s));
+
+		rv_log("Found %u class infos in %a, which uses a category string",
+			unsigned(classes.size()), f);
+		if (!classes.empty()) srcs.push_back({ cf, std::move(classes) });
+	}
+
+	label_classes(srcs);
 }
 } // namespace rv::vst3

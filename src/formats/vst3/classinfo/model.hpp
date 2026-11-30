@@ -19,6 +19,11 @@ constexpr uint32 MANY_INSTANCES = 0x7FFFFFFF;
  */
 struct factory_struct_t : object_fields_t {
 	const char* type = nullptr; /**< Which struct it is */
+
+	/** The create function stored beside a copy of the class info, see
+	 * link_entries() */
+	ea_t create = BADADDR;
+	ea_t create_site = BADADDR; /**< Where it is stored */
 };
 
 /**
@@ -30,9 +35,10 @@ struct class_rec_t {
 	bool have_flags = false;
 	uint64 flags = 0;
 
-	ea_t call_ea = BADADDR; /**< The `registerClass` call */
-	ea_t callee = BADADDR;	/**< `registerClass` itself */
-	ea_t create = BADADDR;	/**< The create function */
+	ea_t call_ea = BADADDR;	 /**< The `registerClass` call */
+	ea_t callee = BADADDR;	 /**< `registerClass` itself */
+	ea_t create = BADADDR;	 /**< The create function */
+	ea_t found_in = BADADDR; /**< The function that writes the class info */
 };
 
 /**

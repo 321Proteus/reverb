@@ -7,6 +7,7 @@
  */
 #include "db/types.hpp"
 #include <pro.h>
+#include <vector>
 
 namespace rv::vst3 {
 
@@ -19,6 +20,11 @@ bool class_info_layout(layout_t& out);
  * @brief Loads the resolved members of `PFactoryInfo`
  */
 bool factory_info_layout(layout_t& out);
+
+/**
+ * @brief The category strings of the SDK
+ */
+std::vector<const char*> known_categories();
 
 /**
  * @brief Whether @p s is one of the category strings of the SDK
