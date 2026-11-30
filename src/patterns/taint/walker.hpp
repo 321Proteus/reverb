@@ -174,6 +174,14 @@ private:
 	 */
 	bool region_of(cexpr_t* e, region_key_t& out) const;
 
+	/**
+	 * @brief The key of the first element of the local array @p e indexes
+	 *
+	 * Elements reached by a variable index (`src[i]`, `*(_OWORD *)&src[i]`)
+	 * all share this key: one taint for the whole array.
+	 */
+	bool array_slot(cexpr_t* e, region_key_t& out) const;
+
 	/** @brief The taint of a load expression (`*p`, `p->m`, `p[i]`, `x.m`) */
 	taint_val_t eval_load(cexpr_t* e);
 

@@ -118,13 +118,34 @@ bool taint_walker_t::region_of(cexpr_t* e, region_key_t& out) const {
 	loc_t l;
 	int sz;
 
-	if (!fold_lvalue(e, nullptr, l, sz) || l.var < 0) return false;
+	if (!fold_lvalue(e, nullptr, l, sz) || l.var < 0)
+		return array_slot(e, out); // src[i]
 
 	// split stack structs share FRAME_ROOT; memory behind a pointer does not
 	e = strip_casts(e);
 	const bool through_ptr = e->op == cot_ptr || e->op == cot_memptr ||
 							 (e->op == cot_idx && !e->x->type.is_array());
 	if (!through_ptr && frame_var(cf, l.var)) frame_loc(cf, l);
+	out = { l.var, l.off };
+
+	return true;
+}
+
+bool taint_walker_t::array_slot(cexpr_t* e, region_key_t& out) const {
+	e = strip_casts(e);
+	if (e->op == cot_ptr) { // *(_OWORD *)&src[i]
+		e = strip_casts(e->x);
+		if (e->op != cot_ref) return false;
+		e = strip_casts(e->x);
+	}
+
+	if (e->op != cot_idx) return false;
+	const cexpr_t* a = strip_casts(e->x);
+	if (a->op != cot_var || !a->type.is_array() || !frame_var(cf, a->v.idx))
+		return false;
+
+	loc_t l{ a->v.idx, 0 };
+	frame_loc(cf, l);
 	out = { l.var, l.off };
 
 	return true;
@@ -141,6 +162,12 @@ taint_val_t taint_walker_t::eval_load(cexpr_t* e) {
 
 	region_key_t k;
 	if (region_of(e, k)) {
+		auto it = state.regions.find(k);
+		if (it != state.regions.end()) return it->second;
+	}
+
+	// src[1] after a store to src[i]
+	if (array_slot(e, k)) {
 		auto it = state.regions.find(k);
 		if (it != state.regions.end()) return it->second;
 	}
