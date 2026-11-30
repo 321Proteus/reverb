@@ -107,6 +107,12 @@ def main():
     )
 
     ap.add_argument(
+        "--macsdk",
+        help="apple ABIs: the macOS SDK whose libc++ and C headers are parsed "
+        "(default: xcrun --show-sdk-path)"
+    )
+
+    ap.add_argument(
         "--cxx",
         default="g++",
         help="GNU ABIs: the C++ compiler whose libstdc++ and system headers "
@@ -148,10 +154,15 @@ def main():
     sources = []
 
     a.toolchain = None
-    if not core.ABIS[a.abi].windows:
+    abi = core.ABIS[a.abi]
+    if abi.libstdcxx:
         a.toolchain = core.check_gcc(a.cxx)
         if not a.sys_include:
-            a.sys_include = core.host_includes(a.cxx)
+            a.sys_include = core.host_includes(a.cxx, a.abi)
+    elif abi.apple and not a.sys_include:
+        a.sys_include = core.apple_includes(a.macsdk or subprocess.run(
+            ["xcrun", "--show-sdk-path"], capture_output=True, text=True,
+            check=True).stdout.strip())
 
     if a.source in ("formats", "all"):
         sources.append(Formats(a.sdks, a.xwin, a.vst3, a.sys_include))
@@ -232,7 +243,7 @@ def run_children(a, sources, out, log):
     lock = threading.Lock()
     state = {"entries": core.load_manifest(out), "bad": 0}
     env = dict(os.environ)
-    if not a.no_quarantine:
+    if not a.no_quarantine and sys.platform.startswith("linux"):
         pre = env.get("LD_PRELOAD")
         env["LD_PRELOAD"] = str(core.holdfree()) + (f":{pre}" if pre else "")
     jobs = []

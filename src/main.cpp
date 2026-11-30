@@ -16,7 +16,6 @@
 #include "detect.hpp"
 #include "state.hpp"
 #include "cxx/vtable/reconstruct.hpp"
-#include "formats/types_embed.hpp"
 #include "frameworks/framework.hpp"
 #include "db/til/til.hpp"
 #include "frameworks/til.hpp"
@@ -46,23 +45,11 @@ static bool format_til(bool import) {
 static void load_types(rv::Interface iface, bool from_til) {
 	if (rv::get_loaded_types().has(iface)) return;
 
+	// The types come only from the type libraries (see rv::til::load)
 	if (!from_til) {
-		const char* decl_src = rv::get_types_decl(iface);
-
-		if (decl_src == nullptr) {
-			rv_log("No type declarations compiled in for %s",
-				rv::get_interface_name(iface));
-			return;
-		}
-
-		const uint32 first = get_ordinal_limit();
-
-		parse_decls(nullptr, rv::prepare_types_decl(decl_src).c_str(), msg, 0);
-
-		rv::reset_type_cache();
-
-		rv::til::group_local_types(
-			first, get_ordinal_limit(), rv::get_interface_name(iface));
+		rv_log("No type libraries for %s, no types loaded",
+			rv::get_interface_name(iface));
+		return;
 	}
 
 	rv::mark_types_loaded(iface);
@@ -172,6 +159,11 @@ static ssize_t idaapi ui_event_cb(
 		return 0;
 	}
 
+	if (notification_code == ui_widget_visible) {
+		rv::panel::on_visible(va_arg(va, TWidget*)); // names may have changed
+		return 0;
+	}
+
 	if (notification_code != ui_database_inited) return 0;
 	const bool is_new = va_arg(va, int) != 0;
 
@@ -207,6 +199,11 @@ static ssize_t idaapi ui_event_cb(
 static ssize_t idaapi idb_event_cb(
 	void* user_data, int notification_code, va_list va) {
 
+	if (notification_code == idb_event::renamed) {
+		if (rv::report::has_addr(va_arg(va, ea_t))) rv::panel::refresh_later();
+		return 0;
+	}
+
 	const bool ready = (notification_code == idb_event::auto_empty_finally &&
 						   g_pending != pending_t::NONE) ||
 					   (notification_code == idb_event::auto_empty &&
@@ -216,6 +213,18 @@ static ssize_t idaapi idb_event_cb(
 
 	run_scan(rv::get_detected_interfaces());
 
+	return 0;
+}
+
+/**
+ * @brief Undoing or redoing a rename does not raise the `renamed` event, only
+ * the processor event that ends the undo
+ */
+static ssize_t idaapi idp_event_cb(
+	void* user_data, int notification_code, va_list va) {
+
+	if (notification_code == processor_t::ev_ending_undo)
+		rv::panel::refresh_later();
 	return 0;
 }
 
@@ -232,6 +241,7 @@ static plugmod_t* idaapi init(void) {
 
 	hook_to_notification_point(HT_UI, ui_event_cb, nullptr);
 	hook_to_notification_point(HT_IDB, idb_event_cb);
+	hook_to_notification_point(HT_IDP, idp_event_cb);
 	rv::panel::init();
 	rv::debug::init();
 
@@ -245,6 +255,7 @@ static void idaapi term(void) {
 	rv::panel::term();
 	unhook_from_notification_point(HT_UI, ui_event_cb);
 	unhook_from_notification_point(HT_IDB, idb_event_cb);
+	unhook_from_notification_point(HT_IDP, idp_event_cb);
 	term_hexrays_plugin();
 }
 

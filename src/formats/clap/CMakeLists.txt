@@ -11,9 +11,6 @@ target_sources(reverb PRIVATE
     plugin.cpp
     plugin.hpp
     scan.cpp
-    types.h
 )
-
-rv_embed_types(clap)
 
 rv_host_sources(host.cpp host_abi.hpp)

@@ -22,7 +22,7 @@ jobs:
       - name: Format sources
         run: |
           git ls-files '*.c' '*.cc' '*.cpp' '*.h' '*.hh' '*.hpp' \
-            ':!:src/formats/*/types.h' \
+            ':!:tools/tilgen/vst2_types.h' \
             | xargs -r uvx clang-format@23.1.4 -i
       - name: Fail on differences
         run: |

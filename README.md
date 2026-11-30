@@ -18,11 +18,11 @@ Audio plugins are shared objects, mostly written in C and C++ (although Rust and
 
 - IDA 9.2 or higher **with the Hex-Rays decompiler** for the database's architecture
 
-## Framework type libraries (optional)
+## Type libraries
 
-For a detected plugin, REverb can load the types of the matching format and framework version to the database into the local types in two ways. Format types are served as IDA type library modules or generated resources from each applicable `src/formats`' `types.h` and matching `.inc` tables (such as `iids.inc` in VST3). The framework declarations are only distributed using TIL libraries.
+For a detected plugin, REverb loads the types of the matching format and framework version into the local types from TIL libraries. Without the TILs a plugin gets no SDK types. The `.inc` tables (such as `iids.inc` in VST3) are always compiled in.
 
-The TILs are a separate download from the Releases page. To use them, extract the archive into the `til` directory of your IDA user directory (`~/.idapro/til` or `%APPDATA%\Hex-Rays\IDA Pro\til`). The libraries land in `til/pc`, where IDA looks for x86/x64 type libraries:
+The TILs are a separate download from the Releases page. To use them, extract the archive into the `til` directory of your IDA user directory (`~/.idapro/til` or `%APPDATA%\Hex-Rays\IDA Pro\til`). The libraries land in `til/pc` or `til/arm`, where IDA looks for x86/x64 type libraries:
 
 ```sh
 tar -xJf reverb-tils-<date>.tar.xz -C ~/.idapro/til
@@ -106,26 +106,21 @@ my plugin library. It also requires a licensed IDA and therefore is not ran by C
  - Scan for typical DSP constats (like samplerates, FFT tables, biquad coefficients)
 
 
-### Regenerating the type declarations
+### Regenerating the id tables
+
+`src/formats/vst3/iids.inc` and `src/formats/clap/exts.inc` are generated from the SDK headers (with regular expressions, nothing is compiled):
 
 ```sh
-pip install libclang
+git clone --branch v3.8.1_build_84 https://github.com/steinbergmedia/vst3_pluginterfaces
+python3 tools/incgen.py vst3 --sdk vst3_pluginterfaces --out src/formats/vst3/iids.inc
 
-# VST3
-git clone https://github.com/steinbergmedia/vst3_pluginterfaces
-python3 tools/vst3_decls.py --sdk vst3_pluginterfaces \
-    --types src/formats/vst3/types.h \
-    --iids src/formats/vst3/iids.inc
-
-# CLAP
 git clone https://github.com/free-audio/clap
-python3 tools/clap_decls.py --sdk clap \
-    --types src/formats/clap/types.h \
-    --exts src/formats/clap/exts.inc
+python3 tools/incgen.py clap --sdk clap --out src/formats/clap/exts.inc
+```
 
-# reconfigure to embed the new files
-cmake -B build -S .
+### Regenerating the type libraries
 
+```sh
 # Format & framework TILs, built in a Docker container
 cd tools/tilgen
 
@@ -135,7 +130,10 @@ export TILGEN_SDKS=~/Source/rv_sdks     # holds JUCE/ (git clone), vst3sdk/, cla
 export TILGEN_XWIN=~/xwin/splat         # Windows SDK + CRT headers (`xwin splat`), for msvc ABIs
 export TILGEN_IMAGE=reverb-tilgen       # the Docker image name
 
-# One run per ABI (itanium64|msvc64|msvc32) (--source all|formats|juce)
+# One run per ABI (msvc64|msvc32|itanium64|itanium32|apple64|apple32|applearm64)
+# (--source all|formats|juce). The apple ABIs also need a macOS SDK (--macsdk, or
+# TILGEN_MACSDK with run.sh docker) and dummy databases made once on a Mac
+# (build/dummy/)
 # --raw stores the tils without IDA's zlib, so the final archive compresses better
 ./run.sh docker --abi itanium64 --source all --raw --force -j 4 --out ../../build/tils-final
 
@@ -149,8 +147,7 @@ IDA's license is taken from `~/.idapro/ida.reg`, which is why IDA must have been
 
 Each til is parsed in its own process with `tools/tilgen/quarantine.c` preloaded. It delays `free()`, which works around a use-after-free in IDA 9.4's clang parser that otherwise crashes it on JUCE 7.0.6 and newer (and 7.0.3 on MSVC).
 
-Each generator re-parses its own output for every target ABI and compares struct sizes, field offsets and (for CLAP) field types and enum constants against the source headers.
-VST2 type declarations are not generated - please read the note in `src/formats/vst2/types.h`.
+The VST2 type declarations are written by hand - please read the note in `tools/tilgen/vst2_types.h`. They are the base of the VST2 part of the type libraries.
 
 ## Contributing
 
@@ -158,7 +155,7 @@ Issues and pull requests are welcome. If you find a plugin binary that REverb mi
 
 ### On AI usage
 
-The Python parts of the project (declgens (with an exception to VST2, which decls have been written manually) and some parts of `test/test.py`) have been created strictly by "vibe-coding" -  with a locally-running Qwen3.8-27B AI model working in agent mode. I also used Claude Opus and Sonnet 5.5 in some parts of the code, for example CLAP ID scanning and vtable reconstruction, but it was mostly chat-mode assistance.
+The Python parts of the project (most of `tools/` and some parts of `test/test.py`) have been created strictly by "vibe-coding" - with a locally-running Qwen3.8-27B AI model working in agent mode. I also used Claude Opus and Sonnet 5.5 in some parts of the code, for example CLAP ID scanning and vtable reconstruction, but it was mostly chat-mode assistance. You can track the AI usage in the project through the pull request, in the "Note on AI usage" sections.
 
 We encourage all potential contributors to use whatever code generation systems they find the most beneficial for the development of the plugin, as long as the ownership of the sources is clear and the code is maintainable, reviewable and "good".
 

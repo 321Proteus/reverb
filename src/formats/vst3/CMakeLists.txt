@@ -6,10 +6,7 @@ target_sources(reverb PRIVATE
     iids.inc
     label.cpp
     scan.cpp
-    types.h
     vst3.hpp
 )
-
-rv_embed_types(vst3)
 
 rv_host_sources(host.cpp host_abi.hpp host_objects.cpp host_objects.hpp)

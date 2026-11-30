@@ -9,7 +9,7 @@ from pathlib import Path
 from .core import (ABIS, REPO, Anchor, Plan, Unit, substitute,
                    system_includes, workdir)
 
-VST2_HEADER = REPO / "src" / "formats" / "vst2" / "types.h"
+VST2_HEADER = Path(__file__).with_name("vst2_types.h")
 
 # Fragment headers that only push/pop packing or are otherwise not
 # self-contained; included on their own they would leak state into the next
