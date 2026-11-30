@@ -28,4 +28,12 @@ void add_cmt(ea_t ea, const qstring& text);
  */
 void replace_func_cmt(ea_t ea, const char* head, const qstring& text);
 
+/**
+ * @brief Removes the block starting with @p head (see replace_func_cmt) from
+ * every function comment
+ *
+ * @return Number of functions changed
+ */
+int remove_func_cmts(const char* head);
+
 } // namespace rv

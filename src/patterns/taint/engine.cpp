@@ -205,9 +205,21 @@ taint_val_t engine_t::on_call(taint_walker_t& w, cexpr_t* call) {
 
 	const cexpr_t* fn = strip_casts(call->x);
 	if (fn->op != cot_obj) {
-		if (any && once(call->ea))
-			rv_log("Taint: %a indirect call with audio arguments, unresolved",
-				call->ea);
+		if (any && once(call->ea)) {
+
+			// `1 *2`: arg 1 is tainted, arg 2 points at taint
+			qstring which;
+			for (const auto& [pos, v] : e.args)
+				which.cat_sprnt(" %d", pos);
+			int last = -1;
+
+			for (const auto& [k, v] : e.mem)
+				if (k.first != last) which.cat_sprnt(" *%d", last = k.first);
+			rv_log("Taint: %a indirect call with audio arguments (%s), "
+				   "unresolved",
+				call->ea, which.c_str() + 1);
+		}
+
 		if (any) w.add_role(R_PASS);
 
 		return {};

@@ -129,6 +129,8 @@ static std::vector<lvar_edit_t> local_edits(ea_t ea, const func_rec_t& r) {
 void annotate(const engine_t& eng, const std::vector<seed_t>& seeds) {
 	int funcs = 0, locals = 0;
 
+	const int stale = remove_func_cmts(HEAD);
+
 	for (const auto& [ea, r] : eng.funcs()) {
 		if (!r.walked) continue;
 
@@ -141,7 +143,9 @@ void annotate(const engine_t& eng, const std::vector<seed_t>& seeds) {
 				locals++;
 	}
 
-	rv_log("Taint: %d function(s) commented, %d local(s) named", funcs, locals);
+	rv_log(
+		"Taint: %d function(s) commented (%d old cleared), %d local(s) named",
+		funcs, stale, locals);
 }
 
 } // namespace rv::taint
