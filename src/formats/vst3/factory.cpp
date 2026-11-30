@@ -14,6 +14,7 @@
 #include "decomp/call.hpp"
 #include <bytes.hpp>
 #include <cstring>
+#include <map>
 #include <set>
 #include <typeinf.hpp>
 #include <utility>
@@ -186,15 +187,21 @@ std::vector<store_t> stores_for(const factory_collector_t& col,
 
 		// A field written with runtime values, like the cid byte by
 		// byte, would otherwise look unwritten
+		// unless a constant covers it, e.g. a cid lowered from the arguments
+		// of a constructor whose byte copies were inlined
+		bool known = false;
 		store_t pieces;
 		for (const store_t& s : col.stores) {
+			if (s.loc.var == h.root && !s.is_or && s.val.t != val_t::UNKNOWN &&
+				s.loc.off <= foff && s.loc.off + s.size >= foff + f.sz)
+				known = true;
 			if (s.loc.var != h.root || s.is_or || s.val.t != val_t::UNKNOWN ||
 				s.loc.off < foff || s.loc.off + s.size > foff + f.sz)
 				continue;
 			if (pieces.ea == BADADDR) pieces.ea = s.ea;
 			pieces.size += s.size;
 		}
-		if (pieces.size >= f.sz) {
+		if (!known && pieces.size >= f.sz) {
 			pieces.loc = loc_t{ h.root, foff };
 			pieces.size = f.sz;
 			out.push_back(std::move(pieces));
@@ -386,6 +393,49 @@ bool is_known_category(const call_arg_t& a) {
 }
 
 /**
+ * @brief Whether argument @p a can fill field @p f
+ */
+bool fits(const field_desc_t& f, const call_arg_t& a) {
+	if (f.kind == F_INT) return a.k == call_arg_t::NUM;
+	if (f.kind == F_STR)
+		return a.k == call_arg_t::STR || a.k == call_arg_t::OBJ;
+	return false;
+}
+
+/**
+ * @brief The 16-byte constants copied into locals, in effect at each call:
+ * `v2 = xmmword_1E7000; ctor(&info, &v2, ...)`
+ *
+ * Visit order, not addresses: guarded static constructors are often moved
+ * out of line, after later copies.
+ */
+struct tuid_copies_t : public ctree_visitor_t {
+	std::map<int, ea_t> cur;					 ///< lvar -> source
+	std::map<ea_t, std::map<int, ea_t>> at_call; ///< call -> cur
+
+	tuid_copies_t() : ctree_visitor_t(CV_FAST) {}
+
+	int idaapi visit_expr(cexpr_t* e) override {
+		ea_t src;
+		if (e->op == cot_asg && e->x->op == cot_var &&
+			e->x->type.get_size() == 16 && const_load(e->y, src))
+			cur[e->x->v.idx] = src;
+		else if (e->op == cot_call)
+			at_call[e->ea] = cur;
+		return 0;
+	}
+};
+
+/**
+ * @brief The TUID in local @p var at the call, from @p tuids
+ */
+bool local_tuid(const std::map<int, ea_t>* tuids, int var, uchar (&raw)[16]) {
+	if (tuids == nullptr) return false;
+	auto it = tuids->find(var);
+	return it != tuids->end() && get_bytes(raw, 16, it->second) == 16;
+}
+
+/**
  * @brief Turns a call of the `PClassInfo2` constructor into stores
  *
  * The constructor takes `(this, cid, cardinality, category, name, classFlags,
@@ -393,14 +443,20 @@ bool is_known_category(const call_arg_t& a) {
  * category string, or on `kManyInstances`. A category anchor implies the
  * cardinality, as it may be a non-constant argument.
  *
+ * After a category anchor, the arguments are matched to the fields in order
+ * by kind: a constprop clone (`ctor.constprop.0`) drops the constant ones,
+ * cardinality and the version strings, and keeps the order of the rest.
+ *
  * @param col The collector that receives the stores
  * @param c   The call
  * @param cls Layout of `PClassInfo2`
  * @param uid The `FUID` in effect, or null
+ * @param tuids The 16-byte constants in locals at the call, or null
  * @param com Windows (`COM_COMPATIBLE`) TUID layout
  */
 void lower_class_info(factory_collector_t& col, const call_t& c,
-	const layout_t& cls, const uint32 (*uid)[4], bool com) {
+	const layout_t& cls, const uint32 (*uid)[4],
+	const std::map<int, ea_t>* tuids, bool com) {
 	const std::vector<call_arg_t>& A = c.args;
 	const size_t n = cls.fields.size();
 
@@ -409,28 +465,53 @@ void lower_class_info(factory_collector_t& col, const call_t& c,
 		card++;
 	while (cat < n && cls.fields[cat].name != "category")
 		cat++;
-	if (card == n || cat == n) return;
+	if (card == n || cat == n || card + 1 != cat) return;
 
-	size_t first = A.size(); // argument holding cid
+	// field position -> argument position
+	std::vector<size_t> arg_of(n, SIZE_MAX);
 	bool by_category = false;
 
-	for (size_t j = cat; j < A.size() && first == A.size(); j++)
-		if (is_known_category(A[j])) {
-			first = j - cat;
-			by_category = true;
-		}
+	size_t at = 0;
+	while (at < A.size() && !is_known_category(A[at]))
+		at++;
 
-	if (first == A.size())
+	if (at < A.size()) {
+		by_category = true;
+		arg_of[cat] = at;
+
+		// before it: this, cid and maybe cardinality, which may be a variable
+		if (at < 2) return;
+		if (at >= 3) arg_of[card] = at - 1;
+		arg_of[card - 1] = at >= 3 ? at - 2 : at - 1;
+
+		// after it, in order, skipping the fields it has no argument for; a
+		// runtime value takes its field without filling it
+		size_t f = cat + 1;
+		for (size_t j = at + 1; j < A.size() && f < n; j++) {
+			if (A[j].k != call_arg_t::NUM && A[j].k != call_arg_t::STR &&
+				A[j].k != call_arg_t::OBJ) {
+				f++;
+				continue;
+			}
+			while (f < n && !fits(cls.fields[f], A[j]))
+				f++;
+			if (f < n) arg_of[f++] = j;
+		}
+	} else {
+		size_t first = A.size(); // argument holding cid
 		for (size_t j = card + 1; j < A.size(); j++)
 			if (A[j].k == call_arg_t::NUM &&
 				uint32(A[j].num) == MANY_INSTANCES) {
 				first = j - card;
 				break;
 			}
+		if (first == A.size() || first == 0 || first + n > A.size()) return;
 
-	if (first == A.size() || first == 0 || first + n > A.size()) return;
+		for (size_t i = 0; i < n; i++)
+			arg_of[i] = first + i;
+	}
 
-	const call_arg_t& self = A[first - 1];
+	const call_arg_t& self = A[arg_of[0] - 1];
 	loc_t base;
 	if (self.k == call_arg_t::OBJ) base = loc_t{ GLOBAL_ROOT, int64(self.ea) };
 	else if (self.k == call_arg_t::VAR)
@@ -440,8 +521,14 @@ void lower_class_info(factory_collector_t& col, const call_t& c,
 
 	for (size_t i = 0; i < n; i++) {
 		const field_desc_t& f = cls.fields[i];
-		const call_arg_t& a = A[first + i];
-		const loc_t at{ base.var, base.off + f.off };
+		const loc_t to{ base.var, base.off + f.off };
+
+		if (arg_of[i] == SIZE_MAX) {
+			if (f.name == "cardinality" && by_category)
+				col.stores.push_back(num_store(to, f.sz, MANY_INSTANCES, c.ea));
+			continue;
+		}
+		const call_arg_t& a = A[arg_of[i]];
 
 		if (f.name == "cid") {
 			uchar raw[16] = {};
@@ -451,26 +538,26 @@ void lower_class_info(factory_collector_t& col, const call_t& c,
 
 			} else if (a.k == call_arg_t::VAR && uid != nullptr)
 				tuid_from_longs(*uid, com, raw);
-			else
+			else if (a.k != call_arg_t::VAR || !local_tuid(tuids, a.var, raw))
 				continue;
 
-			col.stores.push_back(raw_store(at, raw, 16, c.ea));
+			col.stores.push_back(raw_store(to, raw, 16, c.ea));
 
 		} else if (f.name == "cardinality") {
 			if (a.k == call_arg_t::NUM)
-				col.stores.push_back(num_store(at, f.sz, a.num, c.ea));
+				col.stores.push_back(num_store(to, f.sz, a.num, c.ea));
 			else if (by_category)
-				col.stores.push_back(num_store(at, f.sz, MANY_INSTANCES, c.ea));
+				col.stores.push_back(num_store(to, f.sz, MANY_INSTANCES, c.ea));
 
 		} else if (f.kind == F_INT && a.k == call_arg_t::NUM)
-			col.stores.push_back(num_store(at, f.sz, a.num, c.ea));
+			col.stores.push_back(num_store(to, f.sz, a.num, c.ea));
 
 		else if (f.kind == F_STR && a.k == call_arg_t::OBJ)
-			col.copies.push_back(copy_of(at, a.ea, c.ea));
+			col.copies.push_back(copy_of(to, a.ea, c.ea));
 
 		else if (f.kind == F_STR && a.k == call_arg_t::STR) {
 			store_t s;
-			s.loc = at;
+			s.loc = to;
 			s.ea = c.ea;
 			s.val.t = val_t::STR;
 			s.val.str = a.str;
@@ -487,7 +574,7 @@ void lower_class_info(factory_collector_t& col, const call_t& c,
  * each constructor.
  */
 void lower_call_args(
-	factory_collector_t& col, const std::vector<call_t>& calls) {
+	cfunc_t* cf, factory_collector_t& col, const std::vector<call_t>& calls) {
 	layout_t cls, info;
 	const bool have_cls =
 		load_layout(vst3_type("PClassInfo2").c_str(), CLASS_INFO_MEMBERS, cls);
@@ -500,10 +587,16 @@ void lower_call_args(
 
 	if (have_info) lower_factory_infos(col, info);
 
+	tuid_copies_t tc;
+	tc.apply_to(&cf->body, nullptr);
+
 	for (const call_t& c : calls) {
 		if (match_uid_builder(c.args, uid)) have_uid = true;
+
+		auto t = tc.at_call.find(c.ea);
 		if (have_cls)
-			lower_class_info(col, c, cls, have_uid ? &uid : nullptr, com);
+			lower_class_info(col, c, cls, have_uid ? &uid : nullptr,
+				t != tc.at_call.end() ? &t->second : nullptr, com);
 	}
 }
 
@@ -608,7 +701,7 @@ std::vector<factory_struct_t> extract_factory_structs(cfunc_t* cf) {
 		cf->entry_ea, unsigned(col.stores.size()), unsigned(col.copies.size()),
 		unsigned(cc.calls.size()));
 
-	lower_call_args(col, cc.calls);
+	lower_call_args(cf, col, cc.calls);
 
 	bool have_info = false;
 	for (const embed_hint_t& e : get_embedded(cf)) {
