@@ -15,7 +15,8 @@ namespace rv::taint {
  * and names its tainted locals `sigN`
  *
  * Locals the user named, and arguments named by a prototype, are kept.
- * Tainted pointers held in integer locals get their shape as type.
+ * Tainted pointers held in integer locals (not arguments) get their shape as
+ * type.
  *
  * @param eng   The finished propagation
  * @param seeds The seeds it started from, by taint_val_t::seeds bit

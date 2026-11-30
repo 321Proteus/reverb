@@ -175,10 +175,12 @@ private:
 	bool region_of(cexpr_t* e, region_key_t& out) const;
 
 	/**
-	 * @brief The key of the first element of the local array @p e indexes
+	 * @brief The key of "some element" of the local array @p e indexes by a
+	 * variable (`src[i]`, `*(_OWORD *)&src[i]`): (lvar, OFF_ANY)
 	 *
-	 * Elements reached by a variable index (`src[i]`, `*(_OWORD *)&src[i]`)
-	 * all share this key: one taint for the whole array.
+	 * Only variable-index accesses share it; `src[0]` keeps its own slot, as
+	 * local arrays are often scratch reused for unrelated data. Passing the
+	 * array to a call does not carry it.
 	 */
 	bool array_slot(cexpr_t* e, region_key_t& out) const;
 

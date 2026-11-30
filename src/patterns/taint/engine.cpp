@@ -119,6 +119,26 @@ void engine_t::analyze(ea_t ea) {
 			enqueue(c);
 }
 
+/**
+ * @brief The arguments of @p call its callee declares
+ *
+ * Hex-Rays casts a typed member to a guessed prototype when registers look
+ * live, `changes->addParameterData(changes, &id, &index, stale_rcx)`; the
+ * member keeps the real one.
+ */
+static size_t declared_args(const cexpr_t* call) {
+	const size_t n = call->a->size();
+	const cexpr_t* fn = strip_casts(call->x);
+	if (fn->op != cot_memptr && fn->op != cot_memref) return n;
+
+	tinfo_t t = fn->type;
+	if (t.is_funcptr()) t = t.get_pointed_object();
+
+	func_type_data_t ft;
+	if (!t.get_func_details(&ft) || ft.is_vararg_cc()) return n;
+	return std::min(n, ft.size());
+}
+
 taint_val_t engine_t::library_call(taint_walker_t& w, cexpr_t* call,
 	const qstring& name, const std::vector<taint_val_t>& vals, bool any) {
 	const lib_model_t m = lib_model(name.c_str());
@@ -160,7 +180,7 @@ taint_val_t engine_t::library_call(taint_walker_t& w, cexpr_t* call,
 taint_val_t engine_t::on_call(taint_walker_t& w, cexpr_t* call) {
 	if (call->a == nullptr) return {};
 
-	const size_t nargs = call->a->size();
+	const size_t nargs = declared_args(call);
 
 	// what the call is handed
 	std::vector<taint_val_t> vals(nargs);

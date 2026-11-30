@@ -144,10 +144,8 @@ bool taint_walker_t::array_slot(cexpr_t* e, region_key_t& out) const {
 	if (a->op != cot_var || !a->type.is_array() || !frame_var(cf, a->v.idx))
 		return false;
 
-	loc_t l{ a->v.idx, 0 };
-	frame_loc(cf, l);
-	out = { l.var, l.off };
-
+	// a key of its own, not slot 0: scratch arrays get reused
+	out = { a->v.idx, OFF_ANY };
 	return true;
 }
 
@@ -162,12 +160,6 @@ taint_val_t taint_walker_t::eval_load(cexpr_t* e) {
 
 	region_key_t k;
 	if (region_of(e, k)) {
-		auto it = state.regions.find(k);
-		if (it != state.regions.end()) return it->second;
-	}
-
-	// src[1] after a store to src[i]
-	if (array_slot(e, k)) {
 		auto it = state.regions.find(k);
 		if (it != state.regions.end()) return it->second;
 	}

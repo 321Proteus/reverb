@@ -115,8 +115,11 @@ static std::vector<lvar_edit_t> local_edits(ea_t ea, const func_rec_t& r) {
 		while (used.count(e.name) != 0);
 		used.insert(e.name);
 
-		if (val.is_ptr() && val.off == 0 && !v.has_user_type() &&
-			vague(v.type()) && v.width == int(val.type.get_size()))
+		// not arguments: their type is the prototype, and a ProcessData *
+		// one would make the function a seed of the next run
+		if (val.is_ptr() && val.off == 0 && !v.is_arg_var() &&
+			!v.has_user_type() && vague(v.type()) &&
+			v.width == int(val.type.get_size()))
 			e.type = val.type;
 		out.push_back(e);
 	}
