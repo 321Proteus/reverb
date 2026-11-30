@@ -4,7 +4,9 @@
  */
 #include "core/log.hpp"
 #include "decomp/analysis.hpp"
-#include "factory.hpp"
+#include "classes.hpp"
+#include "iids.hpp"
+#include "classinfo/writer.hpp"
 #include "ui/report.hpp"
 #include "vst3.hpp"
 #include <cstring>
