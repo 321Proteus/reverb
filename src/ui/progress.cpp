@@ -24,6 +24,7 @@ constexpr uint64 REFRESH_NS = 100'000'000;
 
 progress_t::progress_t(const char* text, size_t total)
 	: text_(text), total_(total) {
+	start_ = get_nsec_stamp();
 	if (batch) return;
 
 	parent_ = g_top;
@@ -39,6 +40,11 @@ progress_t::progress_t(const char* text, size_t total)
 }
 
 progress_t::~progress_t() {
+	const uint64 took = get_nsec_stamp() - start_;
+	if (took >= 1'000'000'000)
+		rv_log("Timing: %s took %.1f s (%u steps)", text_.c_str(),
+			double(took) / 1e9, unsigned(done_));
+
 	if (batch || g_top != this) return;
 
 	g_top = parent_;

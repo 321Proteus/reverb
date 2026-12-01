@@ -21,7 +21,8 @@ namespace rv::ui {
  *     }
  *
  * The box is refreshed at most every 100 ms, which is also when Cancel is
- * checked. Does nothing in batch mode.
+ * checked. A stage that takes over a second logs its duration, in batch mode
+ * too.
  */
 class progress_t {
 public:
@@ -51,7 +52,8 @@ public:
 private:
 	qstring text_;
 	size_t done_ = 0, total_ = 0;
-	uint64 last_ = 0; ///< When the box was last refreshed, ns
+	uint64 last_ = 0;  ///< When the box was last refreshed, ns
+	uint64 start_ = 0; ///< When the stage began, ns
 	progress_t* parent_ = nullptr;
 
 	/** @brief Shows the text of this stage */
