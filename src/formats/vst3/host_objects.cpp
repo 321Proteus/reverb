@@ -3,6 +3,7 @@
  * @brief The VST3 objects reverb-minihost implements, as raw vtables
  */
 #include "host_objects.hpp"
+#include "host_message.hpp"
 #include "minihost/host.hpp"
 #include <algorithm>
 #include <atomic>
@@ -34,10 +35,10 @@ tresult RV_PLUGIN_API host_get_name(IHostApplication*, TChar* name) {
 	return kResultOk;
 }
 
+// Messages and attribute lists, for the component and controller to talk
 tresult RV_PLUGIN_API host_create_instance(
-	IHostApplication*, char*, char*, void** obj) {
-	*obj = nullptr;
-	return kNoInterface; // no IMessage / IAttributeList yet
+	IHostApplication*, char* cid, char* iid, void** obj) {
+	return create_host_object(cid, iid, obj);
 }
 
 IHostApplication_vtbl g_host_vtbl = { host_qi, host_ref, host_ref,

@@ -6,6 +6,7 @@
  */
 #include "formats/host.hpp"
 #include "host_abi.hpp"
+#include "host_message.hpp"
 #include "host_objects.hpp"
 #include "host_view.hpp"
 #include "minihost/gui/gui.hpp"
@@ -478,14 +479,14 @@ private:
 			auto* ca = (IConnectionPoint*)a;
 			auto* cb = (IConnectionPoint*)b;
 
-			if (on) {
-				ca->__vftable->connect(ca, cb);
-				cb->__vftable->connect(cb, ca);
-			} else {
-				ca->__vftable->disconnect(ca, cb);
-				cb->__vftable->disconnect(cb, ca);
-			}
+			// Not to each other: through the host, which logs what they say
+			if (on) connect_through_host(ca, cb);
+			else
+				disconnect_through_host(ca, cb);
 			connected_ = on;
+		} else if (on) {
+			rv_host_log("no IConnectionPoint on the %s: they don't talk",
+				a ? "controller" : b ? "component" : "component or controller");
 		}
 
 		if (a) ((IConnectionPoint*)a)->__vftable->release((IConnectionPoint*)a);

@@ -366,6 +366,44 @@ struct IParameterChanges {
 	IParameterChanges_vtbl* __vftable;
 };
 
+// Messages between the component and the controller, which the host creates
+// (IHostApplication::createInstance) and passes on (IConnectionPoint::notify)
+
+struct IAttributeList;
+struct IAttributeList_vtbl {
+	RV_FUNKNOWN_METHODS(IAttributeList)
+	tresult(RV_PLUGIN_API* setInt)(
+		IAttributeList* self, const char* id, int64_t value);
+	tresult(RV_PLUGIN_API* getInt)(
+		IAttributeList* self, const char* id, int64_t* value);
+	tresult(RV_PLUGIN_API* setFloat)(
+		IAttributeList* self, const char* id, double value);
+	tresult(RV_PLUGIN_API* getFloat)(
+		IAttributeList* self, const char* id, double* value);
+	tresult(RV_PLUGIN_API* setString)(
+		IAttributeList* self, const char* id, const TChar* string);
+	tresult(RV_PLUGIN_API* getString)(
+		IAttributeList* self, const char* id, TChar* string, uint32 bytes);
+	tresult(RV_PLUGIN_API* setBinary)(
+		IAttributeList* self, const char* id, const void* data, uint32 bytes);
+	tresult(RV_PLUGIN_API* getBinary)(IAttributeList* self, const char* id,
+		const void** data, uint32* bytes);
+};
+struct IAttributeList {
+	IAttributeList_vtbl* __vftable;
+};
+
+struct IMessage;
+struct IMessage_vtbl {
+	RV_FUNKNOWN_METHODS(IMessage)
+	const char*(RV_PLUGIN_API* getMessageID)(IMessage* self);
+	void(RV_PLUGIN_API* setMessageID)(IMessage* self, const char* id);
+	IAttributeList*(RV_PLUGIN_API* getAttributes)(IMessage* self);
+};
+struct IMessage {
+	IMessage_vtbl* __vftable;
+};
+
 // The editor: IPlugView and what the host gives it
 
 struct ViewRect {
