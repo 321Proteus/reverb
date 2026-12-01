@@ -118,11 +118,12 @@ static void run_scan(rv::InterfaceSet is) {
 	}
 
 	rv::rtti::class_hierarchy classes;
+	rv::vtbl::ctor_index_t ctors;
 	if (!stopped()) classes.build();
-	if (!stopped()) rv::vtbl::reconstruct(classes);
+	if (!stopped()) rv::vtbl::reconstruct(classes, &ctors);
 	if (!stopped())
 		rv::debug::add_breakpoints(is, rv::get_detected_framework().fw);
-	if (!stopped()) rv::taint::run(is, classes);
+	if (!stopped()) rv::taint::run(is, classes, ctors);
 	if (stopped()) rv_log("Analysis cancelled, the remaining stages skipped");
 
 	rv::store_report(rv::report::entries());

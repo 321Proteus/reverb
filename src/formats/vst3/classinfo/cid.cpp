@@ -3,6 +3,7 @@
  * @brief Class ids, see cid.hpp.
  */
 #include "cid.hpp"
+#include "collector.hpp"
 #include "core/log.hpp"
 #include "decomp/analysis.hpp"
 #include <bytes.hpp>
@@ -62,6 +63,33 @@ bool from_initializer(ea_t obj, bool com, uchar (&out)[16]) {
 
 		call_collector_t cc;
 		cc.apply_to(&cf->body, nullptr);
+
+		// FUID::FUID(&iid, &v) with v holding a constant TUID (JUCE 7.0):
+		//     si128 = _mm_load_si128(&xmmword_X); FUID::FUID(&iid, &si128);
+		factory_collector_t col(&*cf);
+		col.apply_to(&cf->body, nullptr);
+		for (const call_t& c : cc.calls) {
+			bool passes = false;
+			for (const call_arg_t& a : c.args)
+				passes |= a.k == call_arg_t::OBJ && a.ea == obj;
+			if (!passes) continue;
+
+			for (const call_arg_t& a : c.args) {
+				if (a.k == call_arg_t::VAR) {
+					auto w = col.wide_args.find({ c.ea, a.var });
+					if (w == col.wide_args.end() || w->second.raw_len < 16)
+						continue;
+					memcpy(out, w->second.raw, 16);
+				} else if (a.k == call_arg_t::OBJ && a.ea != obj &&
+						   initialized(a.ea)) {
+					if (get_bytes(out, 16, a.ea) != 16) continue;
+				} else
+					continue;
+
+				rv_log("  cid of %a from the constant passed at %a", obj, c.ea);
+				return true;
+			}
+		}
 
 		bool have = false;
 		uint32 l[4] = {};

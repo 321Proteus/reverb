@@ -62,6 +62,46 @@ void lower_factory_infos(factory_collector_t& col, const layout_t& info) {
 	}
 }
 
+/** @brief The text of a string argument: a literal, or a string in data */
+bool arg_text(const call_arg_t& a, qstring& out) {
+	out.clear();
+	if (a.k == call_arg_t::STR) {
+		out = a.str;
+		return true;
+	}
+	return a.k == call_arg_t::OBJ && read_utf8(a.ea, out);
+}
+
+/**
+ * @brief Whether @p s reads as `PClassInfo2::subCategories`: empty, or `|`
+ * separated plug types of the SDK (`Fx`, `Instrument|Synth`)
+ */
+bool is_subcategories(const qstring& s) {
+	static const char* const TYPES[] = { "Fx", "Instrument", "Spatial",
+		"Analyzer", "Delay", "Distortion", "Drum", "Dynamics", "EQ", "External",
+		"Filter", "Generator", "Mastering", "Modulation", "Network", "Piano",
+		"Pitch Shift", "Restoration", "Reverb", "Sampler", "Synth", "Tools",
+		"Up-Downmix", "Surround", "Ambisonics", "Mono", "Stereo", "OnlyRT",
+		"OnlyOfflineProcess", "NoOfflineProcess", "OnlyARA", "Vocals", "Center",
+		"Multichannel" };
+
+	size_t start = 0;
+	while (start <= s.length()) {
+		size_t end = s.find('|', start);
+		if (end == qstring::npos) end = s.length();
+		const qstring tok = s.substr(start, end);
+
+		if (!tok.empty()) {
+			bool known = false;
+			for (const char* t : TYPES)
+				known |= tok == t;
+			if (!known) return false;
+		}
+		start = end + 1;
+	}
+	return true;
+}
+
 /**
  * @brief Whether @p a is one of the known category strings
  */
@@ -135,6 +175,12 @@ void lower_class_info(factory_collector_t& col, const call_t& c,
 
 		// after it, in order, skipping the fields it has no argument for; a
 		// runtime value takes its field without filling it
+		size_t name = 0, subs = 0;
+		while (name < n && cls.fields[name].name != "name")
+			name++;
+		while (subs < n && cls.fields[subs].name != "subCategories")
+			subs++;
+
 		size_t f = cat + 1;
 		for (size_t j = at + 1; j < A.size() && f < n; j++) {
 			if (A[j].k != call_arg_t::NUM && A[j].k != call_arg_t::STR &&
@@ -142,6 +188,15 @@ void lower_class_info(factory_collector_t& col, const call_t& c,
 				f++;
 				continue;
 			}
+
+			// a clone that keeps the name inside passes the subcategories
+			// right after the category: (this, cid, "Audio Module Class",
+			// "Fx")
+			qstring text;
+			if (f <= name && subs < n && arg_text(A[j], text) &&
+				is_subcategories(text))
+				f = subs;
+
 			while (f < n && !fits(cls.fields[f], A[j]))
 				f++;
 			if (f < n) arg_of[f++] = j;
