@@ -46,6 +46,8 @@ static const copy_model_t kCopies[] = {
 static const char* const kIgnored[] = {
 	"memset", "bzero", "memset_chk", "free", "operator delete",
 	"operator delete[]", "intel_fast_memset",
+	"memchr", "wmemchr", "memcmp", "wmemcmp", "strlen", "wcslen", "strchr",
+	"wcschr", "strcmp", "wcscmp",
 };
 
 // return value derived from the sample arguments
@@ -108,8 +110,19 @@ bool is_library(ea_t ea) {
 	const ea_t t = resolve_thunk(ea);
 	if (t != ea && (in_extern_seg(t) || !is_code_addr(t))) return true;
 
-	const func_t* f = get_func(t);
-	return f != nullptr && (f->flags & FUNC_LIB) != 0;
+	func_t* f = get_func(t);
+	if (f == nullptr) return false;
+
+	// a stub jumping through an import pointer, which resolve_thunk does not
+	// follow: Mach-O __stubs (jmp [__la_symbol_ptr]), ELF .plt
+	if ((f->flags & FUNC_THUNK) != 0) {
+		ea_t fptr = BADADDR;
+		const ea_t to = calc_thunk_func_target(f, &fptr);
+		if (to != BADADDR ? in_extern_seg(to) || !is_code_addr(to)
+						  : fptr != BADADDR)
+			return true;
+	}
+	return (f->flags & FUNC_LIB) != 0;
 }
 
 } // namespace rv::taint
