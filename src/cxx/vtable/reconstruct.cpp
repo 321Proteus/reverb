@@ -18,9 +18,9 @@ void pin(ea_t vt, const char* vtbl_type) {
 	g_pinned.emplace_back(vt, vtbl_type);
 }
 
-void reconstruct() {
+void reconstruct(const rtti::class_hierarchy& classes) {
 	model m;
-	if (m.add_rtti_vtables() > 0)
+	if (m.add_rtti_vtables(&classes) > 0)
 		rv_log("%u RTTI vtables", unsigned(m.vtables.size()));
 
 	for (const auto& [vt, type] : g_pinned) {

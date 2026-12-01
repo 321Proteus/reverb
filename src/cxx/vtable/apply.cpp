@@ -158,7 +158,8 @@ label_stats apply(const model& m, const label_policy& p) {
 		// Names are unique within the model; one taken outside it is not
 		// suffixed
 		if (p.rename && has_dummy_name(get_flags(f))) {
-			if (set_name(f, fr.name.c_str(), SN_NOWARN)) st.named++;
+			if (set_name(f, fr.name.c_str(), SN_NOWARN | SN_NOCHECK))
+				st.named++;
 			else
 				st.name_taken++;
 		}

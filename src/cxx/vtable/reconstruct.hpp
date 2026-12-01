@@ -5,6 +5,7 @@
  * @brief Entry point of vtable reconstruction.
  */
 
+#include "cxx/rtti/hierarchy.hpp"
 #include <pro.h>
 
 namespace rv::vtbl {
@@ -19,9 +20,9 @@ namespace rv::vtbl {
 void pin(ea_t vt, const char* vtbl_type);
 
 /**
- * @brief Finds the RTTI vtables, adds the pinned ones, types them and labels
- * their slots using the loaded type decls
+ * @brief Adds the vtables of @p classes and the pinned ones, types them and
+ * labels their slots: by the loaded type decls, `vfuncN` past them
  */
-void reconstruct();
+void reconstruct(const rtti::class_hierarchy& classes);
 
 } // namespace rv::vtbl

@@ -57,7 +57,7 @@ static void log_results(const engine_t& eng) {
 		unsigned(order.size()), eng.cap_hits());
 }
 
-void run(InterfaceSet is) {
+void run(InterfaceSet is, const rtti::class_hierarchy& classes) {
 	const std::vector<seed_t> seeds = find_seeds(is);
 	rv_log("Taint: %u seed(s) found", unsigned(seeds.size()));
 	if (seeds.empty()) return;
@@ -65,7 +65,7 @@ void run(InterfaceSet is) {
 	const std::vector<const dir_spec_t*> dirs = find_dirs(is);
 
 	vtbl::devirt_t devirt;
-	devirt.build();
+	devirt.build(classes);
 	engine_t eng(dirs, &devirt);
 
 	for (size_t i = 0; i < seeds.size(); i++) {

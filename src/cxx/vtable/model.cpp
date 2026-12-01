@@ -7,6 +7,7 @@
 #include <funcs.hpp>
 #include <idp.hpp>
 #include <name.hpp>
+#include <set>
 #include <tuple>
 #include <ua.hpp>
 
@@ -209,7 +210,7 @@ bool model::add(
 	return true;
 }
 
-size_t model::add_rtti_vtables() {
+size_t model::add_rtti_vtables(const rtti::class_hierarchy* classes) {
 	const int psz = ptr_size();
 	size_t n = 0;
 
@@ -247,6 +248,12 @@ size_t model::add_rtti_vtables() {
 			ap = next + 2 * psz;
 		}
 	}
+
+	// without symbols: by the typeinfos
+	if (classes != nullptr)
+		for (const auto& [ti, node] : classes->nodes())
+			for (const ea_t vt : node.vtables)
+				if (index_.count(vt) == 0) add_rtti(vt);
 	return n;
 }
 
@@ -264,29 +271,59 @@ void model::collect() {
 	funcs.clear();
 
 	for (const table_rec& r : vtables) {
-		if (r.iface_vtbl.empty()) continue;
+		std::set<size_t> declared; // slots the interface type names
 
-		for_each_member(r.iface_vtbl, [&](const udm_t& m, size_t off) {
-			const size_t idx = off / ptr_size();
-			if (idx >= r.extent) return;
+		if (!r.iface_vtbl.empty())
+			for_each_member(r.iface_vtbl, [&](const udm_t& m, size_t off) {
+				const size_t idx = off / ptr_size();
+				if (idx >= r.extent) return;
+				declared.insert(idx);
+
+				slot_rec s;
+				s.func = read_slot(r.ea, idx);
+				if (!is_slot_target(s.func)) return;
+
+				s.vt = r.ea;
+				s.index = idx;
+				s.cls = r.cls.name.empty() ? r.iface : r.cls.name;
+				s.iface = r.iface;
+				s.method = m.name;
+				s.sub_offset = r.cls.sub_offset;
+				s.type = m.type;
+				slots.push_back(s);
+
+				// The thunk's target is labeled from the same slot and adjust
+				// this
+				ea_t target;
+				sval_t delta;
+
+				if (adjustor_thunk(s.func, &target, &delta) &&
+					is_slot_target(target)) {
+					s.func = target;
+					s.sub_offset += delta;
+					s.via_thunk = true;
+					slots.push_back(s);
+				}
+			});
+
+		// The rest of a primary RTTI vtable: methods no declared type names
+		if (r.cls.name.empty() || r.cls.sub_offset != 0) continue;
+		for (size_t idx = 0; idx < r.extent; idx++) {
+			if (declared.count(idx) != 0) continue;
 
 			slot_rec s;
 			s.func = read_slot(r.ea, idx);
-			if (!is_slot_target(s.func)) return;
+			if (!is_slot_target(s.func)) continue;
 
 			s.vt = r.ea;
 			s.index = idx;
-			s.cls = r.cls.name.empty() ? r.iface : r.cls.name;
-			s.iface = r.iface;
-			s.method = m.name;
-			s.sub_offset = r.cls.sub_offset;
-			s.type = m.type;
+			s.cls = r.cls.name;
+			s.method.sprnt("vfunc%u", unsigned(idx));
+			s.generic = true;
 			slots.push_back(s);
 
-			// The thunk's target is labeled from the same slot and adjust this
 			ea_t target;
 			sval_t delta;
-
 			if (adjustor_thunk(s.func, &target, &delta) &&
 				is_slot_target(target)) {
 				s.func = target;
@@ -294,7 +331,7 @@ void model::collect() {
 				s.via_thunk = true;
 				slots.push_back(s);
 			}
-		});
+		}
 	}
 
 	std::map<ea_t, std::vector<int>> by_func;
@@ -402,9 +439,22 @@ bool model::resolve_owner(const std::vector<int>& recs, func_rec& fr) const {
 	return false;
 }
 
-void model::classify(ea_t f, const std::vector<int>& recs) {
+void model::classify(ea_t f, const std::vector<int>& all) {
 	func_rec fr;
 	fr.refs = slot_refs(f);
+
+	// A declared method wins over `vfuncN` slots of the same function; they
+	// still count as slots holding it
+	std::vector<int> recs;
+	for (int i : all)
+		if (!slots[i].generic) recs.push_back(i);
+	const int generic_direct = recs.empty() ? 0 : [&] {
+		int n = 0;
+		for (int i : all)
+			if (slots[i].generic && !slots[i].via_thunk) n++;
+		return n;
+	}();
+	if (recs.empty()) recs = all;
 
 	std::set<qstring> owners, methods, thunked;
 	int direct = 0;
@@ -418,7 +468,7 @@ void model::classify(ea_t f, const std::vector<int>& recs) {
 
 	// A thunk target also has a slot in the untyped part of its class's
 	// primary vtable (GCC/Clang), one per class at most
-	const int extra = fr.refs - direct;
+	const int extra = fr.refs - direct - generic_direct;
 
 	const qstring name = get_name(f);
 	func_t* pf = get_func(f);

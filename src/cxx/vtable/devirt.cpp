@@ -171,13 +171,13 @@ bool read_vcall(cfunc_t* cf, cexpr_t* call, vcall_t& out) {
 	return true;
 }
 
-void devirt_t::build() {
-	h_.build();
+void devirt_t::build(const rtti::class_hierarchy& classes) {
+	h_ = &classes;
 	sub_of_.clear();
 	extent_.clear();
 	slots_of_.clear();
 
-	for (const auto& [ti, n] : h_.nodes())
+	for (const auto& [ti, n] : h_->nodes())
 		for (const ea_t vt : n.vtables) {
 			rtti::class_info ci;
 			sub_of_[vt] = rtti::parse_rtti(vt, &ci) ? ci.sub_offset : 0;
@@ -192,12 +192,12 @@ void devirt_t::build() {
 		}
 
 	rv_log("Devirtualization: %u classes, %u vtables, %u slots",
-		unsigned(h_.size()), unsigned(sub_of_.size()),
+		unsigned(h_->size()), unsigned(sub_of_.size()),
 		unsigned(slots_of_.size()));
 }
 
 ea_t devirt_t::vtable_at(ea_t ti, sval_t sub) const {
-	const rtti::class_node* n = h_.find(ti);
+	const rtti::class_node* n = h_->find(ti);
 	if (n == nullptr) return BADADDR;
 
 	for (const ea_t vt : n->vtables) {
@@ -236,7 +236,7 @@ bool devirt_t::from_this(ea_t func, const vcall_t& vc, size_t idx,
 	std::set<ea_t> classes;
 	for (auto it = lo; it != hi; ++it) {
 		const auto [vt, j] = it->second;
-		const ea_t ti = h_.class_of_vtable(vt);
+		const ea_t ti = h_->class_of_vtable(vt);
 		classes.insert(ti);
 
 		const ea_t target =
@@ -245,7 +245,7 @@ bool devirt_t::from_this(ea_t func, const vcall_t& vc, size_t idx,
 	}
 
 	if (how != nullptr) {
-		const rtti::class_node* n = h_.find(*classes.begin());
+		const rtti::class_node* n = h_->find(*classes.begin());
 		how->sprnt("this of %s%s", n != nullptr ? n->info.name.c_str() : "?",
 			classes.size() > 1
 				? qstring()
@@ -262,7 +262,7 @@ bool devirt_t::from_declared(const vcall_t& vc, size_t idx,
 	if (s.empty()) return false;
 
 	unsigned classes = 0;
-	for (const auto& [ti, n] : h_.nodes()) {
+	for (const auto& [ti, n] : h_->nodes()) {
 		sval_t base = 0;
 		bool match = rtti::short_name(n.info.name) == s;
 

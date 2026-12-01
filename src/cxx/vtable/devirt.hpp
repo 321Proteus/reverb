@@ -52,8 +52,10 @@ struct vtarget_t {
  */
 class devirt_t {
 public:
-	/** @brief Scans the RTTI of the database. Run after auto-analysis */
-	void build();
+	/**
+	 * @brief Indexes the vtables of @p classes, which must outlive this
+	 */
+	void build(const rtti::class_hierarchy& classes);
 
 	/**
 	 * @brief The functions the virtual call @p call in @p cf may reach
@@ -71,7 +73,7 @@ public:
 	size_t size() const { return sub_of_.size(); }
 
 private:
-	rtti::class_hierarchy h_;
+	const rtti::class_hierarchy* h_ = nullptr;
 	std::map<ea_t, sval_t> sub_of_; /**< Vtable -> its subobject offset */
 	std::map<ea_t, size_t> extent_; /**< Vtable -> number of slots */
 	/** Function -> (vtable, slot) holding it directly */

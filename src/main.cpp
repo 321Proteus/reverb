@@ -1,3 +1,4 @@
+#include "cxx/rtti/hierarchy.hpp"
 #include "core/log.hpp"
 #include "db/type_name.hpp"
 #include "formats/format.hpp"
@@ -107,9 +108,12 @@ static void run_scan(rv::InterfaceSet is) {
 		if (mod->label != nullptr) mod->label();
 	});
 
-	rv::vtbl::reconstruct();
+	rv::rtti::class_hierarchy classes;
+	classes.build();
+
+	rv::vtbl::reconstruct(classes);
 	rv::debug::add_breakpoints(is, rv::get_detected_framework().fw);
-	rv::taint::run(is);
+	rv::taint::run(is, classes);
 	rv::store_report(rv::report::entries());
 	rv::panel::show_later();
 }

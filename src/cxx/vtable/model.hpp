@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cxx/rtti/abi.hpp"
+#include "cxx/rtti/hierarchy.hpp"
 #include <map>
 #include <typeinf.hpp>
 #include <vector>
@@ -40,6 +41,7 @@ struct slot_rec {
 	sval_t sub_offset = 0;	// of this in the class, after the thunk adjustment
 	tinfo_t type;			// the _vtbl member, a function pointer
 	bool via_thunk = false; // reached through an adjustor thunk in the slot
+	bool generic = false;	// no declared method: `vfuncN`
 };
 
 /**
@@ -94,11 +96,12 @@ struct model {
 		const std::vector<const char*>& fallback = {});
 
 	/**
-	 * @brief Adds the vtables named by RTTI (`??_7` and `_ZTV` symbols)
+	 * @brief Adds the vtables named by RTTI (`??_7` and `_ZTV` symbols) and
+	 * those of @p classes, which are found by their typeinfo
 	 *
 	 * @return How many were added
 	 */
-	size_t add_rtti_vtables();
+	size_t add_rtti_vtables(const rtti::class_hierarchy* classes = nullptr);
 
 	/**
 	 * @brief Builds slot records and classifies functions. Call after all add()

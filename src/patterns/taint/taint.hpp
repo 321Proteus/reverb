@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/reverb.hpp"
+#include "cxx/rtti/hierarchy.hpp"
 #include <pro.h>
 #include <typeinf.hpp>
 #include <vector>
@@ -50,7 +51,8 @@ std::vector<seed_t> find_seeds(InterfaceSet is);
 // The output members of the detected formats
 std::vector<const dir_spec_t*> find_dirs(InterfaceSet is);
 
-// Find the seeds and propagate their taint through the calls
-void run(InterfaceSet is);
+// Find the seeds and propagate their taint through the calls, virtual ones
+// resolved with the RTTI classes
+void run(InterfaceSet is, const rtti::class_hierarchy& classes);
 
 } // namespace rv::taint
