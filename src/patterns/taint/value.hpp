@@ -69,4 +69,13 @@ taint_val_t advance(const taint_val_t& p, int64 off, int es = 0);
 taint_val_t load(const taint_val_t& p, const tinfo_t& hint,
 	const std::vector<const dir_spec_t*>& dirs);
 
+/**
+ * @brief The type of the member that @p p points at, whether it carries audio
+ * or not: `IParameterChanges *` for `&data->outputParameterChanges`
+ *
+ * @param hint Type of the load as displayed, picks a union member
+ * @return Empty if unknown
+ */
+tinfo_t member_type(const taint_val_t& p, const tinfo_t& hint);
+
 } // namespace rv::taint

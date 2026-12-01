@@ -63,7 +63,10 @@ void run(InterfaceSet is) {
 	if (seeds.empty()) return;
 
 	const std::vector<const dir_spec_t*> dirs = find_dirs(is);
-	engine_t eng(dirs);
+
+	vtbl::devirt_t devirt;
+	devirt.build();
+	engine_t eng(dirs, &devirt);
 
 	for (size_t i = 0; i < seeds.size(); i++) {
 		const seed_spec_t& s = *seeds[i].spec;

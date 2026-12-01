@@ -109,6 +109,15 @@ public:
 	 */
 	taint_val_t eval(cexpr_t* e);
 
+	/**
+	 * @brief The class @p e points to, by its shape: a tainted pointer to a
+	 * struct, or a member loaded through one even if it carries no audio
+	 * (`data->outputParameterChanges`)
+	 *
+	 * @return The type name, or empty
+	 */
+	qstring class_of(cexpr_t* e);
+
 	/** @brief ctree_visitor_t callback: assignments, loads and stores */
 	int idaapi visit_expr(cexpr_t* e) override;
 

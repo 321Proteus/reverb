@@ -81,6 +81,23 @@ int taint_walker_t::run(int max_iter) {
 	return passes;
 }
 
+qstring taint_walker_t::class_of(cexpr_t* e) {
+	qstring n;
+	e = strip_casts(e);
+	if (e == nullptr) return n;
+
+	tinfo_t t;
+	if (const taint_val_t v = eval(e); v.is_ptr() && v.off == 0) t = v.type;
+	else if (taint_val_t p; lvalue_ptr(e, p) && p.is_ptr())
+		t = member_type(p, e->type);
+
+	if (t.is_ptr()) {
+		const tinfo_t o = t.get_pointed_object();
+		if (o.is_udt()) o.get_type_name(&n);
+	}
+	return n;
+}
+
 void taint_walker_t::mark(uint32 role, ea_t ea) {
 	state.roles |= role;
 	if (role == R_READ && state.first_read == BADADDR) state.first_read = ea;

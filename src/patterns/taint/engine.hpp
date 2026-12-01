@@ -7,6 +7,7 @@
  * their arguments
  */
 #include "walker.hpp"
+#include "cxx/vtable/devirt.hpp"
 #include <deque>
 #include <map>
 #include <set>
@@ -66,6 +67,7 @@ struct engine_limits_t {
 	size_t max_funcs = 4000; /**< Functions tracked */
 	int max_depth = 24;		 /**< Calls followed from a seed */
 	int max_runs = 32;		 /**< Walks of one function */
+	size_t max_vtargets = 4; /**< Targets of one virtual call followed */
 };
 
 /**
@@ -78,12 +80,13 @@ struct engine_limits_t {
 class engine_t : public call_hook_t {
 public:
 	/**
-	 * @param dirs Direction overrides of the active formats
-	 * @param lim  Limits of the propagation
+	 * @param dirs   Direction overrides of the active formats
+	 * @param devirt Resolves virtual calls, may be null
+	 * @param lim    Limits of the propagation
 	 */
-	engine_t(
-		const std::vector<const dir_spec_t*>& dirs, engine_limits_t lim = {})
-		: dirs_(dirs), lim_(lim) {}
+	engine_t(const std::vector<const dir_spec_t*>& dirs,
+		const vtbl::devirt_t* devirt = nullptr, engine_limits_t lim = {})
+		: dirs_(dirs), devirt_(devirt), lim_(lim) {}
 
 	/**
 	 * @brief Enters @p ea with argument @p arg tainted as @p v
@@ -104,6 +107,7 @@ public:
 
 private:
 	const std::vector<const dir_spec_t*>& dirs_;
+	const vtbl::devirt_t* devirt_;
 	engine_limits_t lim_;
 	std::map<ea_t, func_rec_t> funcs_;
 	std::deque<ea_t> queue_;
@@ -120,6 +124,27 @@ private:
 	/** @brief Whether @p key (a call site or function) is logged the first time
 	 */
 	bool once(ea_t key);
+
+	/**
+	 * @brief What one call site hands its callee: argument values and the
+	 * memory they point to
+	 */
+	struct site_t {
+		entry_t e;
+		std::vector<taint_val_t> vals;
+		std::vector<pointee_t> ptees;
+		std::vector<bool> has_ptee;
+		bool any = false; /**< Anything tainted */
+	};
+
+	/**
+	 * @brief Feeds the call @p call of @p target, a direct call or a resolved
+	 * virtual one, and returns what it hands back
+	 *
+	 * @param this_delta Added to `this` (argument 0) by an adjustor thunk
+	 */
+	taint_val_t follow(taint_walker_t& w, cexpr_t* call, ea_t target,
+		const site_t& site, sval_t this_delta = 0);
 
 	/**
 	 * @brief A call into library code, by its model

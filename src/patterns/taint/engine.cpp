@@ -183,58 +183,109 @@ taint_val_t engine_t::on_call(taint_walker_t& w, cexpr_t* call) {
 	const size_t nargs = declared_args(call);
 
 	// what the call is handed
-	std::vector<taint_val_t> vals(nargs);
-	std::vector<pointee_t> ptees(nargs);
-	std::vector<bool> has_ptee(nargs, false);
-
-	entry_t e;
+	site_t site;
+	site.vals.resize(nargs);
+	site.ptees.resize(nargs);
+	site.has_ptee.assign(nargs, false);
 
 	for (size_t i = 0; i < nargs; i++) {
 		cexpr_t* a = &call->a->at(i);
-		vals[i] = w.eval(a);
-		if (!vals[i].empty()) e.args[int(i)] = vals[i];
+		site.vals[i] = w.eval(a);
+		if (!site.vals[i].empty()) site.e.args[int(i)] = site.vals[i];
 
-		has_ptee[i] = !vals[i].is_ptr() && w.pointee(a, ptees[i]);
-		if (has_ptee[i]) {
-			for (const auto& [off, v] : w.pointee_taint(ptees[i]))
-				e.mem[{ int(i), off }].merge(v);
+		site.has_ptee[i] =
+			!site.vals[i].is_ptr() && w.pointee(a, site.ptees[i]);
+		if (site.has_ptee[i]) {
+			for (const auto& [off, v] : w.pointee_taint(site.ptees[i]))
+				site.e.mem[{ int(i), off }].merge(v);
 		}
 	}
 
-	const bool any = !e.args.empty() || !e.mem.empty();
+	site.any = !site.e.args.empty() || !site.e.mem.empty();
 
 	const cexpr_t* fn = strip_casts(call->x);
-	if (fn->op != cot_obj) {
-		if (any && once(call->ea)) {
+	if (fn->op == cot_obj) return follow(w, call, fn->obj_ea, site);
+	if (!site.any) return {};
 
-			// `1 *2`: arg 1 is tainted, arg 2 points at taint
-			qstring which;
-			for (const auto& [pos, v] : e.args)
-				which.cat_sprnt(" %d", pos);
-			int last = -1;
-
-			for (const auto& [k, v] : e.mem)
-				if (k.first != last) which.cat_sprnt(" *%d", last = k.first);
-			rv_log("Taint: %a indirect call with audio arguments (%s), "
-				   "unresolved",
-				call->ea, which.c_str() + 1);
-		}
-
-		if (any) w.add_role(R_PASS);
-
-		return {};
+	// a virtual call: its targets by RTTI
+	qstring how;
+	std::vector<vtbl::vtarget_t> ts;
+	if (devirt_ != nullptr) {
+		// the object's shape names its class where Hex-Rays shows none
+		qstring hint;
+		if (vtbl::vcall_t vc; vtbl::read_vcall(w.cf, call, vc))
+			hint = w.class_of(vc.obj);
+		ts = devirt_->resolve(
+			w.cf, call, &how, hint.empty() ? nullptr : hint.c_str());
 	}
 
-	const ea_t target = fn->obj_ea;
+	if (!ts.empty() && ts.size() <= lim_.max_vtargets) {
+		if (once(call->ea)) {
+			qstring names;
+			for (const vtbl::vtarget_t& t : ts) {
+				qstring n;
+				get_short_name(&n, t.func);
+				names.cat_sprnt("%s%s", names.empty() ? "" : ", ", n.c_str());
+			}
+			rv_log("Taint: %a virtual call -> %s (%s)", call->ea, names.c_str(),
+				how.c_str());
+		}
+
+		taint_val_t r;
+		for (const vtbl::vtarget_t& t : ts)
+			r.merge(follow(w, call, t.func, site, t.this_delta));
+		return r;
+	}
+
+	if (ts.size() > lim_.max_vtargets)
+		how.sprnt("%u candidates (%s)", unsigned(ts.size()), how.c_str());
+
+	if (once(call->ea)) {
+		// `1 *2`: arg 1 is tainted, arg 2 points at taint
+		qstring which;
+		for (const auto& [pos, v] : site.e.args)
+			which.cat_sprnt(" %d", pos);
+		int last = -1;
+
+		for (const auto& [k, v] : site.e.mem)
+			if (k.first != last) which.cat_sprnt(" *%d", last = k.first);
+		rv_log("Taint: %a indirect call with audio arguments (%s), "
+			   "unresolved: %s",
+			call->ea, which.c_str() + 1, how.c_str());
+	}
+
+	w.add_role(R_PASS);
+	return {};
+}
+
+taint_val_t engine_t::follow(taint_walker_t& w, cexpr_t* call, ea_t target,
+	const site_t& site, sval_t this_delta) {
+	const size_t nargs = site.vals.size();
+
 	if (is_library(target)) {
 		qstring name;
 		get_short_name(&name, target);
-		return library_call(w, call, name, vals, any);
+		return library_call(w, call, name, site.vals, site.any);
 	}
 
-	if (!any) return {};
+	if (!site.any) return {};
 
 	w.add_role(R_PASS);
+
+	// an adjustor thunk moves this offsets into it move the other way
+	entry_t e = site.e;
+	if (this_delta != 0) {
+		if (auto a0 = e.args.find(0); a0 != e.args.end() && a0->second.is_ptr())
+			a0->second = advance(a0->second, this_delta);
+
+		std::map<arg_mem_t, taint_val_t> mem;
+		for (const auto& [k, v] : e.mem) {
+			arg_mem_t key = k;
+			if (k.first == 0 && k.second != OFF_ANY) key.second -= this_delta;
+			mem[key].merge(v);
+		}
+		e.mem = std::move(mem);
+	}
 
 	const ea_t callee = resolve_thunk(target);
 	const int depth = funcs_[cur_].depth + 1;
@@ -262,8 +313,11 @@ taint_val_t engine_t::on_call(taint_walker_t& w, cexpr_t* call) {
 
 	// what it hands back
 	for (const auto& [k, v] : rec.sum.mem) {
-		if (size_t(k.first) < nargs && has_ptee[k.first])
-			w.taint_pointee(ptees[k.first], k.second, v);
+		if (size_t(k.first) >= nargs || !site.has_ptee[k.first]) continue;
+
+		int64 off = k.second;
+		if (k.first == 0 && off != OFF_ANY) off += this_delta;
+		w.taint_pointee(site.ptees[k.first], off, v);
 	}
 
 	return rec.sum.ret;

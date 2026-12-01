@@ -194,4 +194,12 @@ taint_val_t load(const taint_val_t& p, const tinfo_t& hint,
 	return r;
 }
 
+tinfo_t member_type(const taint_val_t& p, const tinfo_t& hint) {
+	if (!p.is_ptr() || p.off == OFF_ANY) return {};
+
+	tinfo_t t;
+	if (!leaf(p.type.get_pointed_object(), p.off, hint, t)) return {};
+	return t;
+}
+
 } // namespace rv::taint
