@@ -60,6 +60,9 @@ public:
 	ea_t class_of_vtable(ea_t vt) const;
 
 	const ref_index& refs() const { return refs_; }
+
+	/** @brief Every class, by typeinfo */
+	const std::map<ea_t, class_node>& nodes() const { return nodes_; }
 	size_t size() const { return nodes_.size(); }
 
 private:
