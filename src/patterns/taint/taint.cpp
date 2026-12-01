@@ -56,8 +56,9 @@ static void log_results(const engine_t& eng) {
 		rv_log("Taint: d%-2d %a %-40s roles %-18s args %s", depth, ea,
 			name.c_str(), roles_str(r.state.roles).c_str(), args.c_str());
 	}
-	rv_log("Taint: %u function(s) reached, %d limit hit(s)",
-		unsigned(order.size()), eng.cap_hits());
+	rv_log("Taint: %u function(s) reached, %d limit hit(s), %d virtual call "
+		   "xref(s) added",
+		unsigned(order.size()), eng.cap_hits(), eng.xrefs());
 }
 
 void run(InterfaceSet is, const rtti::class_hierarchy& classes,

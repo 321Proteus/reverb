@@ -122,6 +122,9 @@ public:
 	/** @brief The calls that are not plain direct calls, in walk order */
 	const std::vector<call_note_t>& notes() const { return notes_; }
 
+	/** @brief Code xrefs added from resolved virtual calls to their targets */
+	int xrefs() const { return xrefs_; }
+
 	/** @brief Bits of a call edge */
 	enum : uchar { E_DIRECT = 1, E_VIRTUAL = 2 };
 
@@ -143,6 +146,7 @@ private:
 	std::set<ea_t> logged_; /**< Call sites and imports already logged */
 	int cap_hits_ = 0;
 	std::vector<call_note_t> notes_;
+	int xrefs_ = 0;
 	std::map<std::pair<ea_t, ea_t>, uchar> edges_;
 
 	/** @brief Queues @p ea unless it is queued already */

@@ -9,7 +9,10 @@
 #include "decomp/analysis.hpp"
 #include "decomp/ctree.hpp"
 #include <algorithm>
+#include <idp.hpp>
 #include <name.hpp>
+#include <ua.hpp>
+#include <xref.hpp>
 
 namespace rv::taint {
 
@@ -264,6 +267,13 @@ taint_val_t engine_t::on_call(taint_walker_t& w, cexpr_t* call) {
 			n.what = how;
 			n.args = args_str(site.e);
 			notes_.push_back(std::move(n));
+
+			// so IDA's xrefs and call graph see through the call
+			if (insn_t insn;
+				decode_insn(&insn, call->ea) > 0 && is_call_insn(insn))
+				for (const vtbl::vtarget_t& t : ts)
+					if (add_cref(call->ea, t.func, cref_t(fl_CN | XREF_USER)))
+						xrefs_++;
 		}
 
 		taint_val_t r;
