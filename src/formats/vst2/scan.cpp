@@ -7,6 +7,7 @@
 #include "decomp/analysis.hpp"
 #include "cxx/vtable.hpp"
 #include "aeffect.hpp"
+#include "debugger/breakpoint.hpp"
 #include "vst2.hpp"
 #include <auto.hpp>
 #include <funcs.hpp>
@@ -185,6 +186,7 @@ static void label_impls(const aeffect_hit_t& h, ea_t vtable, int64 object_off) {
 
 		qstring nm;
 		nm.sprnt("vst2_%s_impl", field.c_str());
+		debug::note_role(impl, nm.c_str());
 
 		if (!has_dummy_name(get_flags(impl))) {
 			get_ea_name(&nm, impl);

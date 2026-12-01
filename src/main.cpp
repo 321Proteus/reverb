@@ -109,6 +109,7 @@ static void run_scan(rv::InterfaceSet is) {
 	if (is.empty()) return;
 
 	rv::report::clear();
+	rv::debug::clear_roles(); // noted again as the formats label
 	report_overview(is);
 
 	is.for_each([](const rv::Interface iface) {

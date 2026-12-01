@@ -9,6 +9,7 @@
 #include "db/read.hpp"
 #include "db/type_name.hpp"
 #include "db/segments.hpp"
+#include "debugger/breakpoint.hpp"
 #include "decomp/analysis.hpp"
 #include "decomp/call.hpp"
 #include "decomp/returns.hpp"
@@ -181,6 +182,7 @@ void add_cmt(ea_t ea, const qstring& text) {
  * @brief Names the function @p ea @p nm, keeping a name a user gave it
  */
 void name_func(ea_t ea, const qstring& nm) {
+	debug::note_role(ea, nm.c_str());
 	if (has_user_name(get_flags(ea))) {
 		qstring cur;
 		get_ea_name(&cur, ea);
@@ -225,6 +227,8 @@ void apply_class(const class_rec_t& r, const qstring& fname) {
 	site.sprnt("registerClass: %s (%s)", r.name.c_str(), r.category.c_str());
 	add_cmt(r.call_ea, site);
 
+	if (r.callee != BADADDR && !in_extern_seg(r.callee))
+		debug::note_role(r.callee, "vst3_registerClass");
 	if (r.callee != BADADDR && !in_extern_seg(r.callee) &&
 		!has_user_name(get_flags(r.callee)) &&
 		set_name(r.callee, "vst3_registerClass", SN_NOWARN | SN_FORCE)) {
@@ -713,7 +717,8 @@ void type_object(const class_rec_t& r) {
  * @param missing Shown as the `createInstance` row when no create function was
  * found, null otherwise
  */
-void report_class(const class_rec_t& r, const char* missing) {
+void report_class(
+	const class_rec_t& r, const char* missing, const qstring& role) {
 
 	qstring title;
 	title.sprnt("VST3 class \"%s\"", r.name.empty() ? "?" : r.name.c_str());
@@ -736,7 +741,7 @@ void report_class(const class_rec_t& r, const char* missing) {
 
 	if (missing != nullptr) report::row("createInstance", missing);
 	else
-		report::addr_row("createInstance", r.create);
+		report::slot_row("createInstance", r.create, role);
 }
 
 } // namespace
@@ -784,7 +789,7 @@ void label_classes(cfunc_t* cf, const std::vector<factory_struct_t>& structs) {
 		report::row("classes", "(no PClassInfo2 found)");
 
 	for (const class_rec_t& r : unmatched)
-		report_class(r, "(no registerClass call found)");
+		report_class(r, "(no registerClass call found)", qstring());
 
 	if (recs.empty()) return;
 
@@ -793,6 +798,7 @@ void label_classes(cfunc_t* cf, const std::vector<factory_struct_t>& structs) {
 		uses[sanitize(r.name)]++;
 
 	std::set<ea_t> done;
+	std::map<ea_t, qstring> roles; // create function -> its name, as reported
 	for (const class_rec_t& r : recs) {
 		qstring n = sanitize(r.name);
 
@@ -819,12 +825,13 @@ void label_classes(cfunc_t* cf, const std::vector<factory_struct_t>& structs) {
 			continue;
 		}
 
-		apply_class(r, qstring("vst3_createInstance_") + n);
+		roles[r.create] = qstring("vst3_createInstance_") + n;
+		apply_class(r, roles[r.create]);
 		type_object(r);
 	}
 
 	for (const class_rec_t& r : recs)
-		report_class(r, nullptr);
+		report_class(r, nullptr, roles[r.create]);
 
 	mark_cfunc_dirty(cf->entry_ea);
 }

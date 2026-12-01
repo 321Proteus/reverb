@@ -1,5 +1,6 @@
 #pragma once
 #include "core/reverb.hpp"
+#include <pro.h>
 
 /**
  * @file breakpoints.hpp
@@ -14,8 +15,8 @@ namespace rv {
  * Lists end with an entry whose pattern is null.
  */
 struct bpt_spec_t {
-	/** Glob (`*`, `?`) over the function's name, as REverb or the binary named
-	 * it, or its demangled name without arguments (`juce::Foo::process`) */
+	/** Glob (`*`, `?`) over the function's role (see note_role()), its name,
+	 * or its demangled name without arguments (`juce::Foo::process`) */
 	const char* pattern;
 	/** Whether it's on when added. Per-call functions (dispatchers, process
 	 * callbacks) are added disabled, so that a run doesn't stop on every block
@@ -24,6 +25,19 @@ struct bpt_spec_t {
 };
 
 namespace debug {
+
+/**
+ * @brief Records that the function at @p ea plays @p role: the name REverb
+ * gives such a function (`clap_plugin__init`, `vst2_dispatcher`), whatever
+ * name it has. Symbols, frameworks and user renames keep theirs, so the
+ * breakpoint patterns match roles first
+ *
+ * The scan notes them as it labels and they are removed with clear_roles().
+ */
+void note_role(ea_t ea, const char* role);
+
+/** @brief Forgets the roles, use before a scan */
+void clear_roles();
 
 /**
  * @brief Adds the breakpoints of @p formats and @p fw to the database

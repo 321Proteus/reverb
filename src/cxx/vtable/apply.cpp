@@ -5,6 +5,7 @@
  */
 #include "apply.hpp"
 #include "db/read.hpp"
+#include "debugger/breakpoint.hpp"
 #include "layout.hpp"
 #include <bytes.hpp>
 #include <funcs.hpp>
@@ -154,6 +155,8 @@ label_stats apply(const model& m, const label_policy& p) {
 			st.skipped++;
 			continue;
 		}
+
+		debug::note_role(f, fr.name.c_str());
 
 		// Names are unique within the model; one taken outside it is not
 		// suffixed

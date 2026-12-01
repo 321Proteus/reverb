@@ -305,9 +305,10 @@ static void prepare_report(const std::vector<dispatcher_info_t>& infos) {
 	const dispatcher_info_t& first = infos.front();
 
 	report::heading("VST2 dispatcher", first.dispatcher);
-	report::addr_row("dispatcher", first.dispatcher);
+	report::slot_row("dispatcher", first.dispatcher, "vst2_dispatcher");
 	if (first.switch_func != BADADDR && first.switch_func != first.dispatcher)
-		report::addr_row("opcode switch", first.switch_func);
+		report::slot_row(
+			"opcode switch", first.switch_func, "vst2_dispatcher_impl");
 
 	for (const dispatcher_info_t& info : infos) {
 		if (info.vtable != BADADDR) {

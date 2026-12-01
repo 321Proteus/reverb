@@ -3,6 +3,7 @@
  * @brief Report storage.
  */
 #include "report.hpp"
+#include "debugger/breakpoint.hpp"
 #include <name.hpp>
 
 namespace rv::report {
@@ -40,6 +41,11 @@ void addr_row(const qstring& key, ea_t ea) {
 	get_ea_name(&n, ea);
 	v.sprnt("%s (%a)", n.empty() ? "?" : n.c_str(), ea);
 	row(key, v, ea);
+}
+
+void slot_row(const qstring& key, ea_t ea, const qstring& role) {
+	debug::note_role(ea, role.c_str());
+	addr_row(key, ea);
 }
 
 void assign(std::vector<report_entry_t> es) { g_entries = std::move(es); }
