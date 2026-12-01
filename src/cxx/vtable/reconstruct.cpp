@@ -4,6 +4,7 @@
  */
 #include "reconstruct.hpp"
 #include "apply.hpp"
+#include "ctors.hpp"
 #include "core/log.hpp"
 #include "model.hpp"
 #include <utility>
@@ -35,6 +36,8 @@ void reconstruct(const rtti::class_hierarchy& classes) {
 	m.collect();
 	const label_stats st = apply(m);
 	rv_log("Vtable labels: %s", format_stats(st).c_str());
+
+	label_ctors(classes);
 }
 
 } // namespace rv::vtbl
