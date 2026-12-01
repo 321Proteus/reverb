@@ -2,6 +2,7 @@
 #include "annotate.hpp"
 #include "engine.hpp"
 #include "core/log.hpp"
+#include "ui/progress.hpp"
 #include "decomp/analysis.hpp"
 #include <algorithm>
 #include <name.hpp>
@@ -76,6 +77,9 @@ void run(InterfaceSet is, const rtti::class_hierarchy& classes) {
 
 	eng.run();
 	log_results(eng);
+
+	// a partial walk would replace the comments of a complete one
+	if (ui::progress_t::cancelled()) return;
 	annotate(eng, seeds);
 }
 

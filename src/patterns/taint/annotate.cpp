@@ -4,6 +4,7 @@
  */
 #include "annotate.hpp"
 #include "core/log.hpp"
+#include "ui/progress.hpp"
 #include "db/comments.hpp"
 #include "decomp/analysis.hpp"
 #include <name.hpp>
@@ -131,7 +132,9 @@ void annotate(const engine_t& eng, const std::vector<seed_t>& seeds) {
 
 	const int stale = remove_func_cmts(HEAD);
 
+	ui::progress_t p("Commenting the DSP functions", eng.funcs().size());
 	for (const auto& [ea, r] : eng.funcs()) {
+		if (!p.step()) break;
 		if (!r.walked) continue;
 
 		replace_func_cmt(ea, HEAD, comment(r, seeds));

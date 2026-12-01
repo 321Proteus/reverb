@@ -6,6 +6,7 @@
 #include "apply.hpp"
 #include "db/read.hpp"
 #include "layout.hpp"
+#include "ui/progress.hpp"
 #include <bytes.hpp>
 #include <funcs.hpp>
 #include <name.hpp>
@@ -121,7 +122,9 @@ label_stats apply(const model& m, const label_policy& p) {
 			failed.insert(r.ea);
 	}
 
+	ui::progress_t prog("Labeling the vtable slots", m.funcs.size());
 	for (const auto& [f, fr] : m.funcs) {
+		if (!prog.step()) break;
 
 		switch (fr.kind) {
 		case func_kind::PURECALL:  st.purecall++; continue;

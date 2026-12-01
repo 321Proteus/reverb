@@ -1,4 +1,5 @@
 #include "cxx/rtti/hierarchy.hpp"
+#include "ui/progress.hpp"
 #include "core/log.hpp"
 #include "db/type_name.hpp"
 #include "formats/format.hpp"
@@ -100,20 +101,29 @@ static void run_scan(rv::InterfaceSet is) {
 	rv::report::clear();
 	report_overview(is);
 
-	is.for_each([](const rv::Interface iface) {
-		const rv::FormatModule* mod = rv::get_format_module(iface);
-		if (!mod) return;
+	// the wait box for the whole analysis; the stages below name themselves
+	rv::ui::progress_t run("Analyzing the plugin");
+	auto stopped = [] { return rv::ui::progress_t::cancelled(); };
 
-		if (mod->scan != nullptr) mod->scan();
-		if (mod->label != nullptr) mod->label();
-	});
+	{
+		rv::ui::progress_t p("Reading the plugin formats");
+		is.for_each([&](const rv::Interface iface) {
+			const rv::FormatModule* mod = rv::get_format_module(iface);
+			if (!mod || stopped()) return;
+
+			if (mod->scan != nullptr) mod->scan();
+			if (mod->label != nullptr) mod->label();
+		});
+	}
 
 	rv::rtti::class_hierarchy classes;
-	classes.build();
+	if (!stopped()) classes.build();
+	if (!stopped()) rv::vtbl::reconstruct(classes);
+	if (!stopped())
+		rv::debug::add_breakpoints(is, rv::get_detected_framework().fw);
+	if (!stopped()) rv::taint::run(is, classes);
+	if (stopped()) rv_log("Analysis cancelled, the remaining stages skipped");
 
-	rv::vtbl::reconstruct(classes);
-	rv::debug::add_breakpoints(is, rv::get_detected_framework().fw);
-	rv::taint::run(is, classes);
 	rv::store_report(rv::report::entries());
 	rv::panel::show_later();
 }

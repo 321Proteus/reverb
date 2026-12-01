@@ -9,6 +9,7 @@
 #include "classinfo/discover.hpp"
 #include "classinfo/writer.hpp"
 #include "ui/report.hpp"
+#include "ui/progress.hpp"
 #include "vst3.hpp"
 #include <cstring>
 
@@ -86,7 +87,10 @@ void scan() {
 
 	// The class infos written elsewhere: JUCE's getClassEntries, the
 	// getClassInfo methods of DPF and Rust
-	for (const ea_t f : category_users()) {
+	const std::vector<ea_t> users = category_users();
+	ui::progress_t p("Reading the VST3 class infos", users.size());
+	for (const ea_t f : users) {
+		if (!p.step()) break;
 		if (f == gpf_ea) continue;
 
 		cfuncptr_t cf = decompile_at(f);

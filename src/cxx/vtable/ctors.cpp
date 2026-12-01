@@ -7,9 +7,11 @@
 #include "hexrays.hpp"
 #include "layout.hpp"
 #include "core/log.hpp"
+#include "ui/progress.hpp"
 #include "decomp/analysis.hpp"
 #include <funcs.hpp>
 #include <map>
+#include <algorithm>
 #include <name.hpp>
 #include <set>
 #include <typeinf.hpp>
@@ -93,7 +95,9 @@ void label_ctors(const rtti::class_hierarchy& classes) {
 
 	// the functions referring to a primary vtable
 	std::set<ea_t> cands;
+	ui::progress_t find("Finding constructor candidates", primary.size());
 	for (const auto& [vt, ti] : primary) {
+		if (!find.step()) return;
 		xrefblk_t xb;
 		for (bool ok = xb.first_to(vt, XREF_DATA); ok; ok = xb.next_to()) {
 			const func_t* pf = get_func(xb.from);
@@ -109,8 +113,10 @@ void label_ctors(const rtti::class_hierarchy& classes) {
 	int ctors = 0, dtors = 0, named = 0, typed = 0;
 	size_t checked = 0;
 
+	ui::progress_t prog("Labeling constructors and destructors",
+		std::min(cands.size(), MAX_CANDIDATES));
 	for (const ea_t f : cands) {
-		if (checked++ >= MAX_CANDIDATES) break;
+		if (checked++ >= MAX_CANDIDATES || !prog.step()) break;
 
 		cfuncptr_t cf = decompile_at(f);
 		if (cf == nullptr || cf->argidx.empty()) continue;

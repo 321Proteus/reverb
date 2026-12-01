@@ -2,6 +2,7 @@
 #include "db/read.hpp"
 #include "db/type_name.hpp"
 #include "layout.hpp"
+#include "ui/progress.hpp"
 #include <algorithm>
 #include <allins.hpp>
 #include <funcs.hpp>
@@ -338,8 +339,11 @@ void model::collect() {
 	for (size_t i = 0; i < slots.size(); i++)
 		by_func[slots[i].func].push_back(int(i));
 
-	for (const auto& [f, recs] : by_func)
+	ui::progress_t p("Classifying the vtable slots", by_func.size());
+	for (const auto& [f, recs] : by_func) {
+		if (!p.step()) break;
 		classify(f, recs);
+	}
 
 	assign_names();
 }

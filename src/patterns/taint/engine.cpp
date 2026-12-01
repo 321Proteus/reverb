@@ -5,6 +5,7 @@
 #include "engine.hpp"
 #include "library.hpp"
 #include "core/log.hpp"
+#include "ui/progress.hpp"
 #include "decomp/analysis.hpp"
 #include "decomp/ctree.hpp"
 #include <algorithm>
@@ -63,7 +64,9 @@ void engine_t::add_seed(ea_t ea, int arg, const taint_val_t& v) {
 }
 
 void engine_t::run() {
+	ui::progress_t p("Tracing the audio signal (functions walked)");
 	while (!queue_.empty()) {
+		if (!p.step()) break;
 		const ea_t ea = queue_.front();
 		queue_.pop_front();
 		analyze(ea);
