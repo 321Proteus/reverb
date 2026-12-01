@@ -19,7 +19,16 @@ inline bool is_slot_target(ea_t t) {
 }
 
 /**
+ * @brief Whether the vtable at @p vt starts with two null slots followed by
+ * code: the destructors an abstract class leaves empty (Itanium, GCC)
+ */
+bool empty_dtors(ea_t vt);
+
+/**
  * @brief Number of slots holding slot target pointers
+ *
+ * The two null destructor slots of an abstract class count, see
+ * empty_dtors(). a null anywhere else ends the vtable.
  *
  * A slot after the first with an xref starts something else (the next
  * vtable or its locator).

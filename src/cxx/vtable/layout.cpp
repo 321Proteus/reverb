@@ -13,13 +13,21 @@
 
 namespace rv::vtbl {
 
+bool empty_dtors(ea_t vt) {
+	const int psz = ptr_size();
+	return is_loaded(vt + 2 * psz) && read_ptr(vt) == 0 &&
+		   read_ptr(vt + psz) == 0 && is_slot_target(read_ptr(vt + 2 * psz));
+}
+
 size_t extent(ea_t vt, size_t max) {
+	const bool dtors_empty = empty_dtors(vt);
 	size_t n = 0;
 
 	for (; n < max; n++) {
 		const ea_t slot = vt + n * ptr_size();
 		if (!is_loaded(slot)) break;
 		if (n > 0 && has_xref(get_flags(slot))) break;
+		if (n < 2 && dtors_empty) continue;
 		if (!is_slot_target(read_ptr(slot))) break;
 	}
 	return n;
@@ -28,6 +36,8 @@ size_t extent(ea_t vt, size_t max) {
 ea_t read_slot(ea_t vt, size_t i) { return read_ptr(vt + i * ptr_size()); }
 
 bool looks_like(ea_t ea) {
+	if (empty_dtors(ea)) return true; // an abstract class
+
 	for (size_t i = 0; i < 2; i++) {
 		const ea_t slot = ea + i * ptr_size();
 		if (!is_loaded(slot) || !is_slot_target(read_ptr(slot))) return false;
