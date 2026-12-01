@@ -2,6 +2,7 @@
  * @file scan.cpp
  * @brief VST2 scan.
  */
+#include "ui/progress.hpp"
 #include "core/log.hpp"
 #include "opcode.hpp"
 #include "db/names.hpp"
@@ -28,12 +29,12 @@
 #include "ui/report.hpp"
 
 /**
- * @brief Calls @p cb(ea) for every aligned occurrence of @p x in the loaded
- * image, excluding matches that sit inside instructions (find_imm already
- * covers those)
+ * @brief Calls @p data(ea) for every aligned occurrence of @p x in data, and
+ * @p code(insn_ea) for every instruction with @p x as an immediate (the bytes
+ * of an x86 immediate are the value itself)
  */
-template <typename F>
-static void iterate_magic_dword(F&& cb, uint32 x = VST2_MAGIC) {
+template <typename D, typename C>
+static void iterate_magic_dword(D&& data, C&& code, uint32 x = VST2_MAGIC) {
 
 	uchar b[4];
 	for (int i = 0; i < 4; i++)
@@ -60,9 +61,23 @@ static void iterate_magic_dword(F&& cb, uint32 x = VST2_MAGIC) {
 				BIN_SEARCH_FORWARD | BIN_SEARCH_NOBREAK | BIN_SEARCH_NOSHOW);
 
 			if (ea == BADADDR) break;
-			if (ea % 4 != 0 || is_code(get_flags(get_item_head(ea)))) continue;
 
-			cb(ea);
+			const ea_t head = get_item_head(ea);
+			if (is_code(get_flags(head))) {
+				insn_t insn;
+				if (decode_insn(&insn, head) <= 0) continue;
+
+				for (const op_t& op : insn.ops) {
+					if (op.type == o_void) break;
+					if (op.type == o_imm && uint32(op.value) == x) {
+						code(head);
+						break;
+					}
+				}
+				continue;
+			}
+
+			if (ea % 4 == 0) data(ea);
 		}
 	}
 }
@@ -81,12 +96,27 @@ static void find_candidates(std::set<ea_t>& funcs) {
 	get_input_file_path(buf, sizeof(buf));
 
 	rv_log("waiting for analysis of %s", buf);
-	auto_wait();
+	{
+		rv::ui::progress_t w("Waiting for the IDA analysis");
+		auto_wait();
+	}
+	rv::ui::progress_t p("Finding AEffect initializers");
 
-	const bool arm64 = (inf_get_procname() == "ARM") && inf_is_64bit();
 	int hits = 0;
+	auto found_imm = [&](ea_t ea) {
+		const func_t* f = get_func(ea);
+		if (f == nullptr) return;
+		funcs.insert(f->start_ea);
+		rv_log("Magic imm at %a (func %a)", ea, f->start_ea);
+		hits++;
+	};
 
-	for (int i = 0, n = get_func_qty(); i < n; i++) {
+	// arm64 builds the magic in halves; x86 immediates are found by the byte
+	// search below
+	const bool arm64 = (inf_get_procname() == "ARM") && inf_is_64bit();
+	const bool x86 = inf_get_procname() == "metapc";
+
+	for (int i = 0, n = x86 ? 0 : get_func_qty(); i < n; i++) {
 
 		ea_t func_ea = rv_func_start(i);
 		if (func_ea == BADADDR) continue;
@@ -104,9 +134,7 @@ static void find_candidates(std::set<ea_t>& funcs) {
 				if (op.type != o_imm) continue;
 
 				if (uint32(op.value) == VST2_MAGIC) {
-					funcs.insert(func_ea);
-					rv_log("Magic imm at %a (func %a)", ea, func_ea);
-					hits++;
+					found_imm(ea);
 				}
 
 				else if (arm64 && uint32(op.value) == VST2_MAGIC >> 16) {
@@ -123,11 +151,16 @@ static void find_candidates(std::set<ea_t>& funcs) {
 		}
 	}
 
-	iterate_magic_dword([&](ea_t d) {
-		xrefblk_t xb;
-		for (bool ok = xb.first_to(d, XREF_DATA); ok; ok = xb.next_to())
-			if (func_t* f = get_func(xb.from)) funcs.insert(f->start_ea);
-	});
+	iterate_magic_dword(
+		[&](ea_t d) {
+			xrefblk_t xb;
+			for (bool ok = xb.first_to(d, XREF_DATA); ok; ok = xb.next_to())
+				if (func_t* f = get_func(xb.from)) funcs.insert(f->start_ea);
+		},
+		[&](ea_t ea) {
+			if (!x86) return; // already seen by the loop
+			found_imm(ea);
+		});
 }
 
 namespace rv::vst2 {
@@ -221,13 +254,19 @@ void scan() {
 	const std::vector<aeffect_field_t>& fields = layout.fields;
 	const int size = layout.size;
 
-	for (const ea_t c_ea : candidates) {
-		cfuncptr_t cf = decompile_at(c_ea);
-		if (cf != nullptr) {
-			auto hits = extract_aeffects(fields, size, cf);
-			all_hits.insert(all_hits.end(), hits.begin(), hits.end());
+	{
+		ui::progress_t p("Reading AEffect initializers", candidates.size());
+		for (const ea_t c_ea : candidates) {
+			if (!p.step()) return;
+
+			cfuncptr_t cf = decompile_at(c_ea);
+			if (cf != nullptr) {
+				auto hits = extract_aeffects(fields, size, cf);
+				all_hits.insert(all_hits.end(), hits.begin(), hits.end());
+			}
 		}
 	}
+	ui::progress_t p("Analyzing the plugin object and dispatcher");
 
 	if (all_hits.empty()) {
 		report::heading("VST2 AEffect");
