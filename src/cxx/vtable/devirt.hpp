@@ -70,9 +70,12 @@ public:
 	 *
 	 * @param ctors The constructors of each class, for what their members
 	 *              hold; may be null
+	 * @param objects What objects store into themselves, for calls on
+	 *                `effect->object`; may be null
 	 */
 	void build(const rtti::class_hierarchy& classes,
-		const ctor_index_t* ctors = nullptr);
+		const ctor_index_t* ctors = nullptr,
+		const object_index_t* objects = nullptr);
 
 	/**
 	 * @brief What `this` of @p func may be by the vtable slots holding it
@@ -151,21 +154,15 @@ private:
 	void param_classes(
 		ea_t func, size_t pos, int depth, sval_t k, class_set_t& out) const;
 
-	/** (struct, offset) -> what constructors store in that typed field */
-	mutable std::map<std::pair<qstring, int64>, class_set_t> fields_;
-	mutable bool fields_built_ = false;
+	const object_index_t* objects_ = nullptr; /**< See object_index_t */
 
 	/**
-	 * @brief Indexes the typed fields every constructor stores an object
-	 * into: `this->cEffect.object = this` gives `AEffect::object`
+	 * @brief Candidates for a call in @p func on an object loaded from a
+	 * typed field (`effect->object`): the classes that store @p func into a
+	 * struct embedded in themselves whose field points back to them, and
+	 * their subclasses
 	 */
-	void build_fields() const;
-
-	/**
-	 * @brief Candidates from what constructors store in the typed field the
-	 * object is loaded from, and the subclasses of those classes
-	 */
-	bool from_field(const vcall_t& vc, size_t idx, std::vector<vtarget_t>& out,
+	bool from_field(ea_t func, const vcall_t& vc, size_t idx, std::vector<vtarget_t>& out,
 		qstring* how) const;
 
 	/** @brief Candidates from the declared class of the object */

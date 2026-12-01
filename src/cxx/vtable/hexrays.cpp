@@ -34,6 +34,25 @@ ea_t ref(cexpr_t* e) {
 	return looks_like(vt) ? vt : BADADDR;
 }
 
+bool typed_field(cexpr_t* e, qstring& st, int64& off) {
+	e = strip_casts(e);
+	st.clear();
+
+	tinfo_t t;
+	if (e->op == cot_memptr) {
+		if (!e->x->type.is_ptr()) return false;
+		t = e->x->type.get_pointed_object();
+	} else if (e->op == cot_memref) {
+		t = e->x->type;
+	} else
+		return false;
+
+	if (!t.is_struct() && !t.is_union()) return false;
+	t.get_type_name(&st);
+	off = e->m;
+	return !st.empty();
+}
+
 std::map<sval_t, ea_t> ctor_vtables(cfunc_t* cf, int var) {
 	std::map<sval_t, ea_t> out;
 	if (cf == nullptr || var < 0) return out;

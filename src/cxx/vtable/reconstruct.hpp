@@ -27,7 +27,7 @@ void pin(ea_t vt, const char* vtbl_type);
  *
  * @param ctors Receives the constructors found, may be null
  */
-void reconstruct(
-	const rtti::class_hierarchy& classes, ctor_index_t* ctors = nullptr);
+void reconstruct(const rtti::class_hierarchy& classes,
+	ctor_index_t* ctors = nullptr, object_index_t* objects = nullptr);
 
 } // namespace rv::vtbl
