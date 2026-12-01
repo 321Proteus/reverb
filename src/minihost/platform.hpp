@@ -31,7 +31,8 @@ std::string bundle_root(const std::string& path);
 /**
  * @brief Pumps the main thread's event loop for ~ms milliseconds
  *
- * On MacOS, CFRunLoop is used instead of a normal sleep. Frameworks often
+ * Runs the editor window's events, and the timers and descriptors plugins
+ * register (see gui/gui.hpp). On macOS, CFRunLoop runs too: frameworks often
  * deliver main-thread work this way
  */
 void pump_main_thread(int ms);

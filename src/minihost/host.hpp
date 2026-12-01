@@ -27,6 +27,10 @@ void rv_host_log(const char* fmt, ...);
 
 namespace rv::host {
 
+namespace gui {
+struct Parent;
+}
+
 /**
  * @brief How the user asked for the plugin to be loaded
  */
@@ -181,6 +185,22 @@ public:
 	virtual bool save_state(std::vector<uint8_t>* out) { return false; }
 	/// Hands @p data to the plugin as its state
 	virtual bool load_state(const std::vector<uint8_t>& data) { return false; }
+
+	// The editor (GUI), on the main thread; see gui/editor.hpp
+
+	/// True if the plugin has an editor to open
+	virtual bool has_editor() const { return false; }
+	/**
+	 * @brief Creates the editor inside @p parent
+	 * @param[out] width, height its size, when it tells
+	 * @return false (after logging why) if it didn't open
+	 */
+	virtual bool open_editor(
+		const gui::Parent& parent, int* width, int* height) {
+		return false;
+	}
+	/// Undoes open_editor()
+	virtual void close_editor() {}
 
 	/// Undoes load(), also after a partial one
 	virtual void unload() = 0;

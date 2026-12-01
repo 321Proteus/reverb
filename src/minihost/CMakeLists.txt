@@ -8,7 +8,25 @@ add_executable(reverb-minihost
     params.hpp
     platform.cpp
     platform.hpp
+    gui/editor.cpp
+    gui/editor.hpp
+    gui/gui.hpp
+    gui/loop.cpp
+    gui/loop.hpp
 )
+
+# The editor window, one implementation per OS (gui/gui.hpp)
+if (WIN32)
+    target_sources(reverb-minihost PRIVATE gui/window_win.cpp)
+    target_link_libraries(reverb-minihost PRIVATE user32 gdi32)
+elseif (APPLE)
+    enable_language(OBJCXX)
+    target_sources(reverb-minihost PRIVATE gui/window_mac.mm)
+    target_link_libraries(reverb-minihost PRIVATE "-framework Cocoa")
+else()
+    # libX11 is loaded at run time: headless targets run without it
+    target_sources(reverb-minihost PRIVATE gui/window_x11.cpp)
+endif()
 
 target_compile_features(reverb-minihost PRIVATE cxx_std_17)
 target_include_directories(reverb-minihost PRIVATE

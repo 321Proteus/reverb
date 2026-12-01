@@ -1,6 +1,5 @@
 #include "platform.hpp"
-#include <chrono>
-#include <thread>
+#include "gui/gui.hpp"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -198,13 +197,7 @@ std::string bundle_root(const std::string& path) {
 	return is_dir(bundle) ? bundle : path;
 }
 
-void pump_main_thread(int ms) {
-#ifdef __APPLE__
-	CFRunLoopRunInMode(kCFRunLoopDefaultMode, ms / 1000.0, false);
-#else
-	std::this_thread::sleep_for(std::chrono::milliseconds(ms));
-#endif
-}
+void pump_main_thread(int ms) { gui::pump(ms); }
 
 void* create_bundle_ref(const std::string& bundle_path) {
 #ifdef __APPLE__

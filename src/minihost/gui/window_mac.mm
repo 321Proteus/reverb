@@ -1,0 +1,138 @@
+/**
+ * @file window_mac.mm
+ * @brief The editor window and the main thread's loop on macOS (Cocoa)
+ *
+ * The minihost is a bare executable: it becomes a regular app (a Dock icon,
+ * windows that take focus) when the first window opens. Until then, the loop
+ * runs CFRunLoop alone, as it did without a GUI. Manual reference counting.
+ */
+#include "gui.hpp"
+#include "loop.hpp"
+#import <Cocoa/Cocoa.h>
+
+@interface RVWindowDelegate : NSObject <NSWindowDelegate> {
+@public
+  bool *close_requested;
+}
+@end
+
+@implementation RVWindowDelegate
+- (BOOL)windowShouldClose:(NSWindow *)sender {
+  // The editor goes first: the owner closes the window after it
+  if (close_requested)
+    *close_requested = true;
+  return NO;
+}
+@end
+
+namespace rv::host::gui {
+namespace {
+
+bool g_app = false;
+
+void init_app() {
+  if (g_app)
+    return;
+  [NSApplication sharedApplication];
+  [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+  [NSApp finishLaunching];
+  g_app = true;
+}
+
+class CocoaWindow final : public Window {
+public:
+  CocoaWindow(const std::string &title, int width, int height) {
+    @autoreleasepool {
+      const NSWindowStyleMask style = NSWindowStyleMaskTitled |
+                                      NSWindowStyleMaskClosable |
+                                      NSWindowStyleMaskMiniaturizable;
+      window_ =
+          [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, width, height)
+                                      styleMask:style
+                                        backing:NSBackingStoreBuffered
+                                          defer:NO];
+      [window_ setReleasedWhenClosed:NO];
+      [window_ setTitle:[NSString stringWithUTF8String:title.c_str()]];
+
+      delegate_ = [RVWindowDelegate new];
+      delegate_->close_requested = &close_requested_;
+      [window_ setDelegate:delegate_];
+      [window_ center];
+    }
+  }
+
+  ~CocoaWindow() override {
+    @autoreleasepool {
+      [window_ setDelegate:nil];
+      [window_ orderOut:nil];
+      [window_ close];
+      [window_ release];
+      [delegate_ release];
+    }
+  }
+
+  Parent parent() const override {
+    return {Api::Cocoa, (void *)[window_ contentView]};
+  }
+
+  void resize(int width, int height) override {
+    // Kept where its top left corner is, as the user sees it
+    const NSRect frame = [window_ frame];
+    [window_ setContentSize:NSMakeSize(width, height)];
+    [window_
+        setFrameTopLeftPoint:NSMakePoint(frame.origin.x,
+                                         frame.origin.y + frame.size.height)];
+  }
+
+  void show() override {
+    [window_ makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+  }
+
+private:
+  NSWindow *window_ = nil;
+  RVWindowDelegate *delegate_ = nil;
+};
+
+} // namespace
+
+std::unique_ptr<Window> create_window(const std::string &title, int width,
+                                      int height, std::string *) {
+  init_app();
+  return std::make_unique<CocoaWindow>(title, width, height);
+}
+
+bool watch_fd(int, uint32_t, std::function<void(int, uint32_t)>) {
+  return false;
+}
+bool modify_fd(int, uint32_t) { return false; }
+bool unwatch_fd(int) { return false; }
+
+namespace detail {
+
+void wait_events(int ms) {
+  if (!g_app) {
+    // No window yet: CFRunLoop delivers what frameworks post to it
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, ms / 1000.0, true);
+    return;
+  }
+
+  // The event wait also runs the run loop's timers and sources
+  @autoreleasepool {
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:ms / 1000.0];
+    for (;;) {
+      NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                      untilDate:until
+                                         inMode:NSDefaultRunLoopMode
+                                        dequeue:YES];
+      if (e == nil)
+        break;
+      [NSApp sendEvent:e];
+      until = [NSDate distantPast]; // then whatever else is queued
+    }
+    [NSApp updateWindows];
+  }
+}
+
+} // namespace detail
+} // namespace rv::host::gui
