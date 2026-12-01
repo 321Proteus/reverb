@@ -1,5 +1,6 @@
 #include "engine.hpp"
 #include "formats/host.hpp"
+#include "gui/editor.hpp"
 #include "host.hpp"
 #include "params.hpp"
 #include <atomic>
@@ -26,6 +27,7 @@ using namespace rv::host;
 static std::atomic<bool> g_quit{ false };
 static std::atomic<bool> g_info{ false };
 static std::atomic<Engine*> g_engine{ nullptr };
+static std::string g_title; // the editor window's
 
 // Commands that call into the plugin run on the main thread: queued by the
 // command threads, run by the main loop
@@ -36,7 +38,7 @@ static void post_task(std::function<void(PluginHost&)> task) {
 	bool on_main = false;
 	const char* phase = step_waiting(&on_main);
 	if (on_main)
-		rv_host_log("queued: runs once the step before %s goes on", phase);
+		rv_host_log("ueued: runs once the step before %s goes on", phase);
 	std::lock_guard<std::mutex> lock(g_tasks_mutex);
 	g_tasks.push_back(std::move(task));
 }
@@ -77,9 +79,11 @@ static void usage(const char* argv0) {
 		"load,\n"
 		"                   entry, create, init, (controller, state,) "
 		"activate,\n"
-		"                   start, process, stop, deactivate, unload\n"
+		"                   start, process, editor, stop, deactivate, "
+		"unload\n"
 		"                   ('run' stops stepping)\n"
 		"  --state FILE     load the plugin's state from FILE after init\n"
+		"  --no-gui         don't open the plugin's editor ('gui' still does)\n"
 		"  --connect A  connect to the REverb plugin at A (127.0.0.1:port):\n"
 		"               the log goes to IDA, and IDA can send commands\n"
 		"  --listen A   for a remote target: wait for the REverb plugin to\n"
@@ -92,7 +96,8 @@ static void usage(const char* argv0) {
 		"While running: 'info', 'play', 'pause', 'blocks N', 'quit' (or "
 		"Ctrl-C),\n"
 		"  'params [part of a name]', 'set <index|#id|name> <0..1>',\n"
-		"  'save FILE' and 'load FILE' (the state blob).\n",
+		"  'save FILE' and 'load FILE' (the state blob),\n"
+		"  'gui' and 'gui close' (the plugin's editor).\n",
 		argv0);
 }
 
@@ -158,6 +163,12 @@ static void handle_command(const std::string& line) {
 				load_state_file(h, path);
 		});
 
+	} else if (line == "gui" || line == "gui open") {
+		post_task([](PluginHost& h) { open_editor_window(h, g_title); });
+
+	} else if (line == "gui close") {
+		post_task([](PluginHost& h) { close_editor_window(h); });
+
 	} else if (e && line.rfind("blocks ", 0) == 0) {
 		const long long n = std::atoll(line.c_str() + 7);
 		e->run_blocks(n);
@@ -165,7 +176,7 @@ static void handle_command(const std::string& line) {
 
 	} else if (!line.empty())
 		rv_host_log("unknown command '%s'; commands: info, next, run, play, "
-					"params, set, save, load, quit%s",
+					"params, set, save, load, gui, quit%s",
 			line.c_str(), e ? ", pause, blocks N" : "");
 }
 
@@ -186,6 +197,7 @@ int main(int argc, char** argv) {
 	bool processing = true;
 	bool paused = false;
 	bool stepping = false;
+	bool gui = true;
 	int64_t blocks = -1; // -1: play
 
 	for (int i = 1; i < argc; ++i) {
@@ -254,6 +266,9 @@ int main(int argc, char** argv) {
 		else if (a == "--step")
 			stepping = true;
 
+		else if (a == "--no-gui")
+			gui = false;
+
 		else if (a == "--state" && i + 1 < argc)
 			state_file = argv[++i];
 
@@ -295,6 +310,13 @@ int main(int argc, char** argv) {
 
 	if (opts.bundle_path != opts.binary_path)
 		rv_host_log("bundle: %s", opts.bundle_path.c_str());
+
+	{
+		const size_t sep = opts.bundle_path.find_last_of("/\\");
+		g_title =
+			opts.bundle_path.substr(sep == std::string::npos ? 0 : sep + 1) +
+			" - reverb-minihost";
+	}
 
 	// Commands are read from the start: in step mode, 'next' releases load
 	std::signal(SIGINT, on_signal);
@@ -342,6 +364,12 @@ int main(int argc, char** argv) {
 		g_engine = engine.get();
 	}
 
+	// Once processing runs, as a DAW opens it after inserting the plugin
+	if (gui && !once && !g_quit) {
+		step("editor");
+		if (!g_quit) open_editor_window(*host, g_title);
+	}
+
 	if (once && engine) {
 		// Until the blocks are run, still servicing the main thread
 		while (engine->busy() && !g_quit) {
@@ -357,13 +385,17 @@ int main(int argc, char** argv) {
 		while (!g_quit) {
 			host->idle();
 			run_tasks(*host);
+			editor_window_tick(*host);
 			if (g_info.exchange(false)) {
 				host->describe();
 				if (engine) engine->describe();
 			}
-			pump_main_thread(50);
+			// An editor's idle calls come with each pass
+			pump_main_thread(editor_window_open() ? 15 : 50);
 		}
 	}
+
+	close_editor_window(*host);
 
 	g_engine = nullptr;
 	if (engine) engine->stop();
