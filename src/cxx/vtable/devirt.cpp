@@ -119,6 +119,24 @@ qstring pointee_name(const tinfo_t& t) {
 }
 
 /**
+ * @brief The struct and offset of the typed field @p e reads or writes:
+ * `p->m` or `s.m`
+ */
+bool typed_field(cexpr_t* e, qstring& st, int64& off) {
+	e = strip_casts(e);
+	if (e->op == cot_memptr) st = pointee_name(e->x->type);
+	else if (e->op == cot_memref) {
+		st.clear();
+		const tinfo_t& t = e->x->type;
+		if (t.is_struct() || t.is_union()) t.get_type_name(&st);
+	} else
+		return false;
+
+	off = e->m;
+	return !st.empty();
+}
+
+/**
  * @brief The class a call returns by its callee's declared prototype:
  * `v102 = changes->addParameterData(...)` returns `IParamValueQueue *` even
  * when Hex-Rays casts the call to return `__int64`
@@ -165,6 +183,8 @@ bool read_vcall(cfunc_t* cf, cexpr_t* call, vcall_t& out) {
 
 	// through the local it was put in: v5 = data->outputParameterChanges
 	out.obj = follow(obj, d);
+	if (!typed_field(out.obj, out.field_of, out.field_off))
+		out.field_of.clear();
 	if (out.declared.empty()) {
 		out.declared = pointee_name(obj->type);
 		if (out.declared.empty())
@@ -224,6 +244,8 @@ void devirt_t::build(
 	h_ = &classes;
 	ctors_ = ctors;
 	sub_of_.clear();
+	fields_.clear();
+	fields_built_ = false;
 	extent_.clear();
 	slots_of_.clear();
 	class_of_ctor_.clear();
@@ -494,6 +516,77 @@ const class_set_t& devirt_t::member_classes(ea_t ti, sval_t off) const {
 	return out;
 }
 
+void devirt_t::build_fields() const {
+	if (fields_built_) return;
+	fields_built_ = true;
+	if (ctors_ == nullptr) return;
+
+	for (const auto& [ti, fs] : *ctors_)
+		for (const ea_t ctor : fs) {
+			cfuncptr_t cf = decompile_at(ctor);
+			if (cf == nullptr || cf->argidx.empty()) continue;
+
+			defs_t d;
+			d.apply_to(&cf->body, nullptr);
+			asg_collector_t ac;
+			ac.apply_to(&cf->body, nullptr);
+
+			for (cexpr_t* a : ac.asgs) {
+				qstring st;
+				int64 off;
+				if (strip_casts(a->x)->type.get_size() != size_t(ptr_size()) ||
+					!typed_field(a->x, st, off))
+					continue;
+
+				// the object being built, else what the value is built as
+				class_set_t got;
+				sval_t k;
+				if (is_this_plus(&*cf, a->y, d, k)) got.insert({ ti, k });
+				else
+					expr_classes(&*cf, a->y, &d, MAX_DEPTH - 1, got);
+				if (!got.empty())
+					fields_[{ st, off }].insert(got.begin(), got.end());
+			}
+		}
+
+	rv_log("Devirtualization: %u typed field(s) holding objects",
+		unsigned(fields_.size()));
+}
+
+bool devirt_t::from_field(const vcall_t& vc, size_t idx,
+	std::vector<vtarget_t>& out, qstring* how) const {
+	if (vc.field_of.empty()) return false;
+	build_fields();
+
+	auto f = fields_.find({ vc.field_of, vc.field_off });
+	if (f == fields_.end()) return false;
+
+	// the stored class, or any class derived from it
+	unsigned classes = 0;
+	for (const auto& [ti, n] : h_->nodes())
+		for (const auto& [cls, sub] : f->second) {
+			sval_t base = -1;
+			if (ti == cls) base = 0;
+			else
+				for (const rtti::base_info& b : n.info.bases)
+					if (!b.is_virtual && b.typeinfo == cls) {
+						base = b.offset;
+						break;
+					}
+			if (base < 0) continue;
+
+			classes++;
+			add_slot(vtable_at(ti, base + sub + sval_t(vc.sub)), idx, out);
+		}
+
+	if (out.empty()) return false;
+	if (how != nullptr)
+		how->sprnt("%s::+0x%llX holds %s, %u class(es)", vc.field_of.c_str(),
+			(unsigned long long)vc.field_off,
+			class_name(f->second.begin()->first).c_str(), classes);
+	return true;
+}
+
 bool devirt_t::from_declared(const vcall_t& vc, size_t idx,
 	std::vector<vtarget_t>& out, qstring* how) const {
 	const qstring s = rtti::short_name(vc.declared);
@@ -590,6 +683,9 @@ std::vector<vtarget_t> devirt_t::resolve(cfunc_t* cf, cexpr_t* call,
 			return out;
 		}
 	}
+
+	// loaded from a typed field the constructors set: effect->object
+	if (vc.declared.empty() && from_field(vc, idx, out, how)) return out;
 
 	if (vc.declared.empty() && hint != nullptr) vc.declared = hint;
 	if (!vc.declared.empty()) {

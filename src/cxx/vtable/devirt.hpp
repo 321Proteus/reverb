@@ -29,6 +29,9 @@ struct vcall_t {
 	int64 sub = 0;			/**< Offset of the vptr in the object */
 	int64 slot_off = 0;		/**< Byte offset of the slot in the vtable */
 	qstring declared;		/**< Declared class of the object, or empty */
+	qstring field_of;		/**< Struct whose typed field the object is
+							   loaded from (`effect->object`), or empty */
+	int64 field_off = 0;	/**< Offset of that field */
 };
 
 /**
@@ -147,6 +150,23 @@ private:
 	 */
 	void param_classes(
 		ea_t func, size_t pos, int depth, sval_t k, class_set_t& out) const;
+
+	/** (struct, offset) -> what constructors store in that typed field */
+	mutable std::map<std::pair<qstring, int64>, class_set_t> fields_;
+	mutable bool fields_built_ = false;
+
+	/**
+	 * @brief Indexes the typed fields every constructor stores an object
+	 * into: `this->cEffect.object = this` gives `AEffect::object`
+	 */
+	void build_fields() const;
+
+	/**
+	 * @brief Candidates from what constructors store in the typed field the
+	 * object is loaded from, and the subclasses of those classes
+	 */
+	bool from_field(const vcall_t& vc, size_t idx, std::vector<vtarget_t>& out,
+		qstring* how) const;
 
 	/** @brief Candidates from the declared class of the object */
 	bool from_declared(const vcall_t& vc, size_t idx,
