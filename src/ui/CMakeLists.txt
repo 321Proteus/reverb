@@ -1,6 +1,8 @@
 target_sources(reverb PRIVATE
     panel.cpp
     panel.hpp
+    progress.cpp
+    progress.hpp
     report.cpp
     report.hpp
 )
