@@ -19,7 +19,7 @@ void pin(ea_t vt, const char* vtbl_type) {
 	g_pinned.emplace_back(vt, vtbl_type);
 }
 
-void reconstruct(const rtti::class_hierarchy& classes) {
+void reconstruct(const rtti::class_hierarchy& classes, ctor_index_t* ctors) {
 	model m;
 	if (m.add_rtti_vtables(&classes) > 0)
 		rv_log("%u RTTI vtables", unsigned(m.vtables.size()));
@@ -37,7 +37,7 @@ void reconstruct(const rtti::class_hierarchy& classes) {
 	const label_stats st = apply(m);
 	rv_log("Vtable labels: %s", format_stats(st).c_str());
 
-	label_ctors(classes);
+	label_ctors(classes, ctors);
 }
 
 } // namespace rv::vtbl

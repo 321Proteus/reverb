@@ -75,7 +75,7 @@ bool type_this(cfunc_t* cf, const tinfo_t& cls) {
 
 } // namespace
 
-void label_ctors(const rtti::class_hierarchy& classes) {
+void label_ctors(const rtti::class_hierarchy& classes, ctor_index_t* index) {
 	// primary vtable -> class, and the primary vtables holding each function
 	std::map<ea_t, ea_t> primary;
 	std::multimap<ea_t, ea_t> slot_of;
@@ -139,6 +139,7 @@ void label_ctors(const rtti::class_hierarchy& classes) {
 		if (foreign && !dtor) continue;
 
 		(dtor ? dtors : ctors)++;
+		if (!dtor && index != nullptr) (*index)[p->second].push_back(f);
 
 		qstring name;
 		name.sprnt(

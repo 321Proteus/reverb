@@ -54,10 +54,11 @@ struct func_rec_t {
 	std::set<ea_t> callers;		 /**< Tainted functions calling it */
 	ea_t first_caller = BADADDR; /**< Caller it was reached from first */
 	tinfo_t site;				 /**< Callee type at the first call site */
-	int depth = 0;				 /**< Calls from the nearest seed */
-	int runs = 0;				 /**< Walks made */
-	bool queued = false;		 /**< In the worklist */
-	bool walked = false;		 /**< Decompiled and walked at least once */
+	vtbl::class_set_t self; /**< What its `this` may be, from its callers */
+	int depth = 0;			/**< Calls from the nearest seed */
+	int runs = 0;			/**< Walks made */
+	bool queued = false;	/**< In the worklist */
+	bool walked = false;	/**< Decompiled and walked at least once */
 };
 
 /**
@@ -172,9 +173,17 @@ private:
 	 *
 	 * @param this_delta Added to `this` (argument 0) by an adjustor thunk
 	 * @param virt       A resolved virtual call
+	 * @param self       What the callee's `this` is
 	 */
 	taint_val_t follow(taint_walker_t& w, cexpr_t* call, ea_t target,
-		const site_t& site, sval_t this_delta = 0, bool virt = false);
+		const site_t& site, sval_t this_delta = 0, bool virt = false,
+		const vtbl::class_set_t& self = {});
+
+	/**
+	 * @brief What the first argument of @p call is, when it is the caller's
+	 * `this` plus a constant
+	 */
+	vtbl::class_set_t passed_self(taint_walker_t& w, cexpr_t* call);
 
 	/**
 	 * @brief A call into library code, by its model

@@ -8,10 +8,15 @@
 #include "core/log.hpp"
 #include "db/read.hpp"
 #include "decomp/ctree.hpp"
+#include "decomp/call.hpp"
+#include "decomp/analysis.hpp"
+#include "decomp/returns.hpp"
 #include "decomp/stores.hpp"
+#include "hexrays.hpp"
 #include <algorithm>
 #include <funcs.hpp>
 #include <set>
+#include <xref.hpp>
 
 namespace rv::vtbl {
 
@@ -171,11 +176,58 @@ bool read_vcall(cfunc_t* cf, cexpr_t* call, vcall_t& out) {
 	return true;
 }
 
-void devirt_t::build(const rtti::class_hierarchy& classes) {
+namespace {
+
+/**
+ * @brief Whether @p e is `this` of @p cf plus a constant, through locals
+ * assigned once; @p k receives the constant
+ */
+bool is_this_plus(const cfunc_t* cf, cexpr_t* e, const defs_t& d, sval_t& k) {
+	if (cf->argidx.empty() || e == nullptr) return false;
+	e = follow(e, d);
+	k = 0;
+
+	if (e->op == cot_add || e->op == cot_sub) {
+		const cexpr_t* y = strip_casts(e->y);
+		if (y->op != cot_num) return false;
+		int64 n = int64(y->numval());
+		if (e->op == cot_sub) n = -n;
+		k = sval_t(scaled_off(e, n));
+		e = follow(e->x, d);
+	}
+	return e->op == cot_var && e->v.idx == cf->argidx[0];
+}
+
+/** @brief Collects the assignments of a function */
+struct asg_collector_t : public ctree_visitor_t {
+	std::vector<cexpr_t*> asgs;
+	asg_collector_t() : ctree_visitor_t(CV_FAST) {}
+	int idaapi visit_expr(cexpr_t* e) override {
+		if (e->op == cot_asg) asgs.push_back(e);
+		return 0;
+	}
+};
+
+/** @brief Constructor calls followed for one member at most */
+constexpr int MAX_DEPTH = 4;
+
+} // namespace
+
+bool devirt_t::this_plus(cfunc_t* cf, cexpr_t* e, sval_t& k) {
+	defs_t d;
+	d.apply_to(&cf->body, nullptr);
+	return is_this_plus(cf, e, d, k);
+}
+
+void devirt_t::build(
+	const rtti::class_hierarchy& classes, const ctor_index_t* ctors) {
 	h_ = &classes;
+	ctors_ = ctors;
 	sub_of_.clear();
 	extent_.clear();
 	slots_of_.clear();
+	class_of_ctor_.clear();
+	members_.clear();
 
 	for (const auto& [ti, n] : h_->nodes())
 		for (const ea_t vt : n.vtables) {
@@ -191,9 +243,15 @@ void devirt_t::build(const rtti::class_hierarchy& classes) {
 			}
 		}
 
-	rv_log("Devirtualization: %u classes, %u vtables, %u slots",
+	if (ctors_ != nullptr)
+		for (const auto& [ti, fs] : *ctors_)
+			for (const ea_t f : fs)
+				class_of_ctor_[f] = ti;
+
+	rv_log("Devirtualization: %u classes, %u vtables, %u slots, %u "
+		   "constructors",
 		unsigned(h_->size()), unsigned(sub_of_.size()),
-		unsigned(slots_of_.size()));
+		unsigned(slots_of_.size()), unsigned(class_of_ctor_.size()));
 }
 
 ea_t devirt_t::vtable_at(ea_t ti, sval_t sub) const {
@@ -205,6 +263,22 @@ ea_t devirt_t::vtable_at(ea_t ti, sval_t sub) const {
 		if (it != sub_of_.end() && it->second == sub) return vt;
 	}
 	return BADADDR;
+}
+
+qstring devirt_t::class_name(ea_t ti) const {
+	const rtti::class_node* n = h_->find(ti);
+	return n != nullptr ? n->info.name : qstring("?");
+}
+
+class_set_t devirt_t::classes_of(ea_t func) const {
+	class_set_t out;
+	auto [lo, hi] = slots_of_.equal_range(func);
+	for (auto it = lo; it != hi; ++it) {
+		const ea_t vt = it->second.first;
+		const ea_t ti = h_->class_of_vtable(vt);
+		if (ti != BADADDR) out.insert({ ti, sub_of_.at(vt) });
+	}
+	return out;
 }
 
 void devirt_t::add_slot(
@@ -222,38 +296,202 @@ void devirt_t::add_slot(
 		t.func = target;
 		t.this_delta = delta;
 	}
+	t.cls = h_->class_of_vtable(vt);
+	t.sub = sub_of_.at(vt) + t.this_delta;
 
 	for (const vtarget_t& o : out)
 		if (o.func == t.func && o.this_delta == t.this_delta) return;
 	out.push_back(t);
 }
 
-bool devirt_t::from_this(ea_t func, const vcall_t& vc, size_t idx,
-	std::vector<vtarget_t>& out, qstring* how) const {
-	auto [lo, hi] = slots_of_.equal_range(func);
-	if (lo == hi) return false;
+void devirt_t::var_classes(cfunc_t* cf, int var, const void* defs, int depth,
+	sval_t k, class_set_t& out) const {
+	const defs_t& d = *static_cast<const defs_t*>(defs);
 
-	std::set<ea_t> classes;
-	for (auto it = lo; it != hi; ++it) {
-		const auto [vt, j] = it->second;
+	// built here: its vptr is stored into it
+	const ea_t vt = ctor_vtable(cf, var);
+	if (vt != BADADDR && sub_of_.count(vt) != 0 && sub_of_.at(vt) == 0) {
 		const ea_t ti = h_->class_of_vtable(vt);
-		classes.insert(ti);
-
-		const ea_t target =
-			vc.sub == 0 ? vt : vtable_at(ti, sub_of_.at(vt) + sval_t(vc.sub));
-		add_slot(target, idx, out);
+		if (ti != BADADDR) {
+			out.insert({ ti, k });
+			return;
+		}
 	}
 
-	if (how != nullptr) {
-		const rtti::class_node* n = h_->find(*classes.begin());
-		how->sprnt("this of %s%s", n != nullptr ? n->info.name.c_str() : "?",
-			classes.size() > 1
-				? qstring()
-					  .sprnt(" and %u more", unsigned(classes.size() - 1))
-					  .c_str()
-				: "");
+	// constructed by a call on it: X::X(v, ...)
+	call_collector_t cc;
+	cc.apply_to(&cf->body, nullptr);
+	bool found = false;
+	for (const call_t& c : cc.calls) {
+		if (c.callee == BADADDR || c.args.empty() ||
+			c.args[0].k != call_arg_t::VAR || c.args[0].var != var)
+			continue;
+
+		const ea_t f = resolve_thunk(c.callee);
+		auto known = class_of_ctor_.find(f);
+		if (known != class_of_ctor_.end()) {
+			out.insert({ known->second, k });
+			found = true;
+			continue;
+		}
+
+		cfuncptr_t ccf = decompile_at(f);
+		if (ccf == nullptr || ccf->argidx.empty()) continue;
+		const ea_t cvt = ctor_vtable(&*ccf, ccf->argidx[0]);
+		const ea_t ti = cvt != BADADDR ? h_->class_of_vtable(cvt) : BADADDR;
+		if (ti != BADADDR && sub_of_.at(cvt) == 0) {
+			out.insert({ ti, k });
+			found = true;
+		}
 	}
-	return true;
+	if (found) return;
+
+	// handed over from somewhere else: v = make()
+	if (cexpr_t* r = d.single(var); r != nullptr) {
+		expr_classes(cf, r, defs, depth + 1, out);
+		return;
+	}
+
+	// a parameter: what the callers pass
+	for (size_t i = 1; i < cf->argidx.size(); i++)
+		if (cf->argidx[i] == var) {
+			param_classes(cf->entry_ea, i, depth + 1, k, out);
+			return;
+		}
+}
+
+void devirt_t::param_classes(
+	ea_t func, size_t pos, int depth, sval_t k, class_set_t& out) const {
+	constexpr int MAX_CALLERS = 8;
+	if (depth > MAX_DEPTH) return;
+
+	int callers = 0;
+	std::set<ea_t> seen;
+	xrefblk_t xb;
+	for (bool ok = xb.first_to(func, XREF_FAR); ok && callers < MAX_CALLERS;
+		ok = xb.next_to()) {
+		if (!xb.iscode) continue;
+		const func_t* pf = get_func(xb.from);
+		if (pf == nullptr || !seen.insert(pf->start_ea).second) continue;
+		callers++;
+
+		cfuncptr_t ccf = decompile_at(pf->start_ea);
+		if (ccf == nullptr) continue;
+
+		defs_t cd;
+		cd.apply_to(&ccf->body, nullptr);
+
+		struct finder_t : public ctree_visitor_t {
+			ea_t func;
+			std::vector<cexpr_t*> calls;
+			finder_t(ea_t f) : ctree_visitor_t(CV_FAST), func(f) {}
+			int idaapi visit_expr(cexpr_t* e) override {
+				if (e->op != cot_call || e->a == nullptr) return 0;
+				const cexpr_t* fn = strip_casts(e->x);
+				if (fn->op == cot_obj && resolve_thunk(fn->obj_ea) == func)
+					calls.push_back(e);
+				return 0;
+			}
+		} f(func);
+		f.apply_to(&ccf->body, nullptr);
+
+		for (cexpr_t* c : f.calls) {
+			if (pos >= c->a->size()) continue;
+			class_set_t got;
+			expr_classes(&*ccf, &c->a->at(pos), &cd, depth, got);
+			for (const auto& [ti, sub] : got)
+				out.insert({ ti, sub + k });
+		}
+	}
+}
+
+void devirt_t::expr_classes(cfunc_t* cf, cexpr_t* e, const void* defs,
+	int depth, class_set_t& out) const {
+	if (depth > MAX_DEPTH || e == nullptr) return;
+	const defs_t& d = *static_cast<const defs_t*>(defs);
+
+	e = follow(e, d);
+	sval_t k = 0;
+	if (e->op == cot_add) {
+		const cexpr_t* y = strip_casts(e->y);
+		if (y->op != cot_num) return;
+		k = sval_t(scaled_off(e, int64(y->numval())));
+		e = follow(e->x, d);
+	}
+
+	if (e->op == cot_var) {
+		var_classes(cf, e->v.idx, defs, depth, k, out);
+		return;
+	}
+
+	// a member of another object: what its constructors store there
+	cexpr_t* base;
+	int64 moff;
+	if (k == 0 && e->type.get_size() == size_t(ptr_size()) &&
+		split_load(e, base, moff)) {
+		class_set_t owners;
+		expr_classes(cf, base, defs, depth + 1, owners);
+		for (const auto& [ti, sub] : owners) {
+			const class_set_t& m = member_classes(ti, sub + sval_t(moff));
+			out.insert(m.begin(), m.end());
+		}
+		return;
+	}
+
+	// what a function returns: createPluginFilter() { return new X; }
+	if (e->op != cot_call) return;
+	const cexpr_t* fn = strip_casts(e->x);
+	if (fn->op != cot_obj) return;
+
+	cfuncptr_t ccf = decompile_at(resolve_thunk(fn->obj_ea));
+	loc_t l;
+	if (ccf == nullptr || !return_loc(&*ccf, l) || l.var < 0) return;
+
+	defs_t cd;
+	cd.apply_to(&ccf->body, nullptr);
+	var_classes(&*ccf, l.var, &cd, depth + 1, k + sval_t(l.off), out);
+}
+
+const class_set_t& devirt_t::member_classes(ea_t ti, sval_t off) const {
+	auto [it, fresh] = members_.try_emplace({ ti, off });
+	class_set_t& out = it->second;
+	if (!fresh || ctors_ == nullptr) return out;
+
+	// set by the class's constructors, or by those of the base holding it
+	std::vector<std::pair<ea_t, sval_t>> where{ { ti, off } };
+	if (const rtti::class_node* n = h_->find(ti))
+		for (const rtti::base_info& b : n->info.bases)
+			if (!b.is_virtual && b.offset <= off)
+				where.push_back({ b.typeinfo, off - b.offset });
+
+	for (const auto& [cls, o] : where) {
+		auto cs = ctors_->find(cls);
+		if (cs == ctors_->end()) continue;
+
+		for (const ea_t ctor : cs->second) {
+			cfuncptr_t cf = decompile_at(ctor);
+			if (cf == nullptr || cf->argidx.empty()) continue;
+
+			defs_t d;
+			d.apply_to(&cf->body, nullptr);
+			asg_collector_t ac;
+			ac.apply_to(&cf->body, nullptr);
+
+			for (cexpr_t* a : ac.asgs) {
+				// this->m = ..., possibly through a copy of this
+				cexpr_t* base;
+				int64 moff;
+				sval_t k;
+				cexpr_t* lhs = strip_casts(a->x);
+				if (lhs->type.get_size() != size_t(ptr_size()) ||
+					!split_load(lhs, base, moff) ||
+					!is_this_plus(&*cf, base, d, k) || sval_t(moff) + k != o)
+					continue;
+				expr_classes(&*cf, a->y, &d, 0, out);
+			}
+		}
+	}
+	return out;
 }
 
 bool devirt_t::from_declared(const vcall_t& vc, size_t idx,
@@ -286,8 +524,8 @@ bool devirt_t::from_declared(const vcall_t& vc, size_t idx,
 	return true;
 }
 
-std::vector<vtarget_t> devirt_t::resolve(
-	cfunc_t* cf, cexpr_t* call, qstring* how, const char* hint) const {
+std::vector<vtarget_t> devirt_t::resolve(cfunc_t* cf, cexpr_t* call,
+	qstring* how, const char* hint, const class_set_t* self_in) const {
 	std::vector<vtarget_t> out;
 
 	vcall_t vc;
@@ -303,17 +541,55 @@ std::vector<vtarget_t> devirt_t::resolve(
 	}
 	const size_t idx = size_t(vc.slot_off / psz);
 
-	// the object is this, through copies
-	bool is_this = false;
-	if (!cf->argidx.empty()) {
-		defs_t d;
-		d.apply_to(&cf->body, nullptr);
-		const cexpr_t* o = follow(vc.obj, d);
-		is_this = o->op == cot_var && o->v.idx == cf->argidx[0];
+	defs_t d;
+	d.apply_to(&cf->body, nullptr);
+
+	// what this may be: by the slots holding the function, or from its caller
+	class_set_t self = classes_of(cf->entry_ea);
+	if (self_in != nullptr) self.insert(self_in->begin(), self_in->end());
+
+	// a call on this (+k)
+	sval_t k;
+	if (!self.empty() && is_this_plus(cf, vc.obj, d, k)) {
+		for (const auto& [ti, sub] : self)
+			add_slot(vtable_at(ti, sub + k + sval_t(vc.sub)), idx, out);
+		if (!out.empty()) {
+			if (how != nullptr)
+				how->sprnt("this of %s%s",
+					class_name(self.begin()->first).c_str(),
+					self.size() > 1
+						? qstring()
+							  .sprnt(" and %u more", unsigned(self.size() - 1))
+							  .c_str()
+						: "");
+			return out;
+		}
 	}
 
-	if (is_this && from_this(cf->entry_ea, vc, idx, out, how) && !out.empty())
-		return out;
+	// a call on a member of this: *(this + off), by what the constructors
+	// store there
+	cexpr_t* base;
+	int64 moff;
+	if (!self.empty() && split_load(vc.obj, base, moff) &&
+		is_this_plus(cf, base, d, k)) {
+		std::set<ea_t> found;
+		for (const auto& [ti, sub] : self)
+			for (const auto& [m, msub] :
+				member_classes(ti, sub + k + sval_t(moff))) {
+				found.insert(m);
+				add_slot(vtable_at(m, msub + sval_t(vc.sub)), idx, out);
+			}
+
+		if (!out.empty()) {
+			if (how != nullptr)
+				how->sprnt("member +0x%llX of %s: %s%s",
+					(unsigned long long)(moff + k),
+					class_name(self.begin()->first).c_str(),
+					class_name(*found.begin()).c_str(),
+					found.size() > 1 ? " and others" : "");
+			return out;
+		}
+	}
 
 	if (vc.declared.empty() && hint != nullptr) vc.declared = hint;
 	if (!vc.declared.empty()) {

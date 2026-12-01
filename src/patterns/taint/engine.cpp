@@ -227,7 +227,9 @@ taint_val_t engine_t::on_call(taint_walker_t& w, cexpr_t* call) {
 	site.any = !site.e.args.empty() || !site.e.mem.empty();
 
 	const cexpr_t* fn = strip_casts(call->x);
-	if (fn->op == cot_obj) return follow(w, call, fn->obj_ea, site);
+	if (fn->op == cot_obj)
+		return follow(w, call, fn->obj_ea, site, 0, false,
+			site.any ? passed_self(w, call) : vtbl::class_set_t{});
 	if (!site.any) return {};
 
 	// a virtual call: its targets by RTTI
@@ -238,8 +240,8 @@ taint_val_t engine_t::on_call(taint_walker_t& w, cexpr_t* call) {
 		qstring hint;
 		if (vtbl::vcall_t vc; vtbl::read_vcall(w.cf, call, vc))
 			hint = w.class_of(vc.obj);
-		ts = devirt_->resolve(
-			w.cf, call, &how, hint.empty() ? nullptr : hint.c_str());
+		ts = devirt_->resolve(w.cf, call, &how,
+			hint.empty() ? nullptr : hint.c_str(), &funcs_[cur_].self);
 	}
 
 	if (!ts.empty() && ts.size() <= lim_.max_vtargets) {
@@ -266,7 +268,8 @@ taint_val_t engine_t::on_call(taint_walker_t& w, cexpr_t* call) {
 
 		taint_val_t r;
 		for (const vtbl::vtarget_t& t : ts)
-			r.merge(follow(w, call, t.func, site, t.this_delta, true));
+			r.merge(follow(w, call, t.func, site, t.this_delta, true,
+				{ { t.cls, t.sub } }));
 		return r;
 	}
 
@@ -291,8 +294,25 @@ taint_val_t engine_t::on_call(taint_walker_t& w, cexpr_t* call) {
 	return {};
 }
 
+vtbl::class_set_t engine_t::passed_self(taint_walker_t& w, cexpr_t* call) {
+	vtbl::class_set_t out;
+	sval_t k;
+	if (devirt_ == nullptr || call->a == nullptr || call->a->empty() ||
+		!vtbl::devirt_t::this_plus(w.cf, &call->a->at(0), k))
+		return out;
+
+	vtbl::class_set_t mine = devirt_->classes_of(cur_);
+	const vtbl::class_set_t& known = funcs_[cur_].self;
+	mine.insert(known.begin(), known.end());
+
+	for (const auto& [ti, sub] : mine)
+		out.insert({ ti, sub + k });
+	return out;
+}
+
 taint_val_t engine_t::follow(taint_walker_t& w, cexpr_t* call, ea_t target,
-	const site_t& site, sval_t this_delta, bool virt) {
+	const site_t& site, sval_t this_delta, bool virt,
+	const vtbl::class_set_t& self) {
 	const size_t nargs = site.vals.size();
 
 	if (is_library(target)) {
@@ -343,7 +363,11 @@ taint_val_t engine_t::follow(taint_walker_t& w, cexpr_t* call, ea_t target,
 	rec.callers.insert(cur_);
 	edges_[{ cur_, callee }] |= virt ? E_VIRTUAL : E_DIRECT;
 	if (rec.site.empty()) rec.site = call->x->type;
-	if (rec.entry.merge(e)) enqueue(callee);
+	// a new class for this can resolve more virtual calls
+	const size_t known = rec.self.size();
+	rec.self.insert(self.begin(), self.end());
+	const bool grew = rec.entry.merge(e);
+	if (grew || rec.self.size() != known) enqueue(callee);
 
 	// what it hands back
 	for (const auto& [k, v] : rec.sum.mem) {
