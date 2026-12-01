@@ -5,6 +5,8 @@
  */
 #include "formats/host.hpp"
 #include "host_abi.hpp"
+#include "minihost/gui/editor.hpp"
+#include "minihost/gui/gui.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -24,7 +26,8 @@ const char* const kEntrySymbols[] = { "VSTPluginMain", "main_macho", "main",
 
 // What the host can do, for audioMasterCanDo
 const char* const kHostCanDo[] = { "sendVstEvents", "sendVstMidiEvent",
-	"sendVstTimeInfo", "receiveVstEvents", "receiveVstMidiEvent", nullptr };
+	"sendVstTimeInfo", "receiveVstEvents", "receiveVstMidiEvent", "sizeWindow",
+	nullptr };
 
 // Host state the callback answers from: one plugin per process
 struct HostState {
@@ -73,6 +76,10 @@ VstIntPtr host_callback(AEffect*, VstInt32 opcode, VstInt32 index,
 
 	case audioMasterGetVendorVersion: return 1000;
 
+	case audioMasterSizeWindow: // index x value
+		if (!host::on_main_thread()) return 0;
+		return host::resize_editor_window(int(index), int(value)) ? 1 : 0;
+
 	case audioMasterCanDo:
 		for (const char* const* c = kHostCanDo; ptr && *c; c++)
 			if (!std::strcmp(*c, (const char*)ptr)) return 1;
@@ -116,6 +123,10 @@ public:
 		host::step("init");
 		dispatch(effOpen);
 		return true;
+	}
+
+	void idle() override {
+		if (editor_open_) dispatch(effEditIdle);
 	}
 
 	void describe() const override {
@@ -273,6 +284,33 @@ public:
 		return true;
 	}
 
+	bool has_editor() const override {
+		return effect_ != nullptr && (effect_->flags & effFlagsHasEditor);
+	}
+
+	bool open_editor(
+		const host::gui::Parent& parent, int* width, int* height) override {
+		// Asked before opening, as hosts do; many only know it after
+		editor_rect(width, height);
+
+		// Linux: the X11 Window id, and the Display* in value (as Ardour)
+		const VstIntPtr r = dispatch(
+			effEditOpen, 0, VstIntPtr(parent.display), parent.handle);
+		rv_host_log("effEditOpen(%p) -> %ld", parent.handle, (long)r);
+		editor_open_ = true; // its return value means little
+
+		editor_rect(width, height);
+		rv_host_log("effEditGetRect -> %dx%d", *width, *height);
+		return true;
+	}
+
+	void close_editor() override {
+		if (!editor_open_) return;
+		dispatch(effEditClose);
+		editor_open_ = false;
+		rv_host_log("effEditClose");
+	}
+
 	void deactivate() override { dispatch(effMainsChanged, 0, 0); }
 
 	void unload() override {
@@ -281,6 +319,16 @@ public:
 	}
 
 private:
+	// The editor's size, when the plugin tells it
+	void editor_rect(int* width, int* height) const {
+		ERect* r = nullptr;
+		dispatch(effEditGetRect, 0, 0, &r);
+		if (r == nullptr || r->right <= r->left || r->bottom <= r->top)
+			return;
+		*width = r->right - r->left;
+		*height = r->bottom - r->top;
+	}
+
 	VstIntPtr dispatch(VstInt32 op, VstInt32 index = 0, VstIntPtr value = 0,
 		void* ptr = nullptr, float opt = 0.f) const {
 		return effect_->dispatcher(effect_, op, index, value, ptr, opt);
@@ -305,6 +353,7 @@ private:
 	AEffect* effect_ = nullptr;
 	bool replacing_ = false;
 	bool midi_in_ = false;
+	bool editor_open_ = false;
 	host::Channels in_, out_;
 	VstMidiEvent midi_[kMaxEvents] = {};
 	VstEventsN events_ = {};

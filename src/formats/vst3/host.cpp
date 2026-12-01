@@ -7,6 +7,8 @@
 #include "formats/host.hpp"
 #include "host_abi.hpp"
 #include "host_objects.hpp"
+#include "host_view.hpp"
+#include "minihost/gui/gui.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -327,8 +329,59 @@ public:
 		return true;
 	}
 
+	bool has_editor() const override { return controller_ != nullptr; }
+
+	bool open_editor(
+		const host::gui::Parent& parent, int* width, int* height) override {
+		using host::gui::Api;
+		const char* type = parent.api == Api::Win32   ? "HWND"
+						   : parent.api == Api::Cocoa ? "NSView"
+													  : "X11EmbedWindowID";
+
+		view_ = (IPlugView*)controller_->__vftable->createView(
+			controller_, "editor");
+		rv_host_log("IEditController::createView(\"editor\") -> %p",
+			(void*)view_);
+		if (view_ == nullptr) return false;
+
+		IPlugView_vtbl* v = view_->__vftable;
+		rv_host_log("IPlugView vtable @ %p", (void*)v);
+		if (v->isPlatformTypeSupported(view_, type) != kResultTrue) {
+			rv_host_log("IPlugView: \"%s\" is not supported", type);
+			release_view();
+			return false;
+		}
+
+		// The frame first: the view may resize as it attaches
+		v->setFrame(view_, &g_frame);
+		const tresult r = v->attached(view_, parent.handle, type);
+		rv_host_log("IPlugView::attached(%p, \"%s\") -> %d", parent.handle,
+			type, r);
+		if (r != kResultOk) {
+			release_view();
+			return false;
+		}
+		attached_ = true;
+
+		ViewRect rect = {};
+		if (v->getSize(view_, &rect) == kResultOk) {
+			*width = rect.right - rect.left;
+			*height = rect.bottom - rect.top;
+		}
+		rv_host_log("IPlugView::getSize -> %dx%d%s", *width, *height,
+			v->canResize(view_) == kResultTrue ? ", resizable" : "");
+		return true;
+	}
+
+	void close_editor() override {
+		if (view_ == nullptr) return;
+		release_view();
+		rv_host_log("IPlugView removed and released");
+	}
+
 	void unload() override {
 		destroy_controller();
+		clear_run_loop();
 		if (processor_ != nullptr) {
 			processor_->__vftable->release(processor_);
 			processor_ = nullptr;
@@ -438,8 +491,18 @@ private:
 		if (b) ((IConnectionPoint*)b)->__vftable->release((IConnectionPoint*)b);
 	}
 
+	void release_view() {
+		IPlugView_vtbl* v = view_->__vftable;
+		if (attached_) v->removed(view_);
+		v->setFrame(view_, nullptr);
+		v->release(view_);
+		view_ = nullptr;
+		attached_ = false;
+	}
+
 	void destroy_controller() {
 		if (controller_ == nullptr) return;
+		if (view_ != nullptr) release_view();
 
 		controller_->__vftable->setComponentHandler(controller_, nullptr);
 		if (!shared_controller_) {
@@ -489,6 +552,8 @@ private:
 	IEditController* controller_ = nullptr;
 	bool shared_controller_ = false;
 	bool connected_ = false;
+	IPlugView* view_ = nullptr;
+	bool attached_ = false;
 	bool events_in_ = false;
 	bool active_ = false;
 	bool process_failed_ = false;

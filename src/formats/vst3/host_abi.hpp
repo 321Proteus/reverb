@@ -366,9 +366,87 @@ struct IParameterChanges {
 	IParameterChanges_vtbl* __vftable;
 };
 
+// The editor: IPlugView and what the host gives it
+
+struct ViewRect {
+	int32 left, top, right, bottom;
+};
+
+struct IPlugFrame;
+struct IPlugView;
+struct IPlugView_vtbl {
+	RV_FUNKNOWN_METHODS(IPlugView)
+	tresult(RV_PLUGIN_API* isPlatformTypeSupported)(
+		IPlugView* self, const char* type);
+	tresult(RV_PLUGIN_API* attached)(
+		IPlugView* self, void* parent, const char* type);
+	tresult(RV_PLUGIN_API* removed)(IPlugView* self);
+	tresult(RV_PLUGIN_API* onWheel)(IPlugView* self, float distance);
+	tresult(RV_PLUGIN_API* onKeyDown)(
+		IPlugView* self, TChar key, int16_t keyCode, int16_t modifiers);
+	tresult(RV_PLUGIN_API* onKeyUp)(
+		IPlugView* self, TChar key, int16_t keyCode, int16_t modifiers);
+	tresult(RV_PLUGIN_API* getSize)(IPlugView* self, ViewRect* size);
+	tresult(RV_PLUGIN_API* onSize)(IPlugView* self, ViewRect* newSize);
+	tresult(RV_PLUGIN_API* onFocus)(IPlugView* self, TBool state);
+	tresult(RV_PLUGIN_API* setFrame)(IPlugView* self, IPlugFrame* frame);
+	tresult(RV_PLUGIN_API* canResize)(IPlugView* self);
+	tresult(RV_PLUGIN_API* checkSizeConstraint)(
+		IPlugView* self, ViewRect* rect);
+};
+struct IPlugView {
+	IPlugView_vtbl* __vftable;
+};
+
+struct IPlugFrame_vtbl {
+	RV_FUNKNOWN_METHODS(IPlugFrame)
+	tresult(RV_PLUGIN_API* resizeView)(
+		IPlugFrame* self, IPlugView* view, ViewRect* newSize);
+};
+struct IPlugFrame {
+	IPlugFrame_vtbl* __vftable;
+};
+
+// Linux: the editor runs on the host's loop
+
+struct IEventHandler;
+struct IEventHandler_vtbl {
+	RV_FUNKNOWN_METHODS(IEventHandler)
+	void(RV_PLUGIN_API* onFDIsSet)(IEventHandler* self, int fd);
+};
+struct IEventHandler {
+	IEventHandler_vtbl* __vftable;
+};
+
+struct ITimerHandler;
+struct ITimerHandler_vtbl {
+	RV_FUNKNOWN_METHODS(ITimerHandler)
+	void(RV_PLUGIN_API* onTimer)(ITimerHandler* self);
+};
+struct ITimerHandler {
+	ITimerHandler_vtbl* __vftable;
+};
+
+struct IRunLoop;
+struct IRunLoop_vtbl {
+	RV_FUNKNOWN_METHODS(IRunLoop)
+	tresult(RV_PLUGIN_API* registerEventHandler)(
+		IRunLoop* self, IEventHandler* handler, int fd);
+	tresult(RV_PLUGIN_API* unregisterEventHandler)(
+		IRunLoop* self, IEventHandler* handler);
+	tresult(RV_PLUGIN_API* registerTimer)(
+		IRunLoop* self, ITimerHandler* handler, uint64_t milliseconds);
+	tresult(RV_PLUGIN_API* unregisterTimer)(
+		IRunLoop* self, ITimerHandler* handler);
+};
+struct IRunLoop {
+	IRunLoop_vtbl* __vftable;
+};
+
 #undef RV_FUNKNOWN_METHODS
 
 constexpr tresult kResultOk = 0;
+constexpr tresult kResultTrue = kResultOk;
 constexpr tresult kResultFalse = 1;
 constexpr tresult kNotImplemented = 3;
 #ifdef _WIN32 // E_NOINTERFACE

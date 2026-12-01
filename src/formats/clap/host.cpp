@@ -5,11 +5,14 @@
  */
 #include "formats/host.hpp"
 #include "host_abi.hpp"
+#include "minihost/gui/editor.hpp"
+#include "minihost/gui/gui.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -89,6 +92,98 @@ struct clap_host_state {
 	if (n++ < 3) rv_host_log("state.mark_dirty (logged the first 3 times)");
 } };
 
+// The plugin the host's callbacks act for: one plugin per process
+const clap_plugin* g_plugin = nullptr;
+
+template <class Ext> const Ext* plugin_ext(const char* id) {
+	return g_plugin ? (const Ext*)g_plugin->get_extension(g_plugin, id)
+					: nullptr;
+}
+
+// The editor asks the host to resize or show its window
+const clap_host_gui g_host_gui = {
+	[](const clap_host*) { rv_host_log("gui.resize_hints_changed"); },
+	[](const clap_host*, uint32_t width, uint32_t height) {
+		rv_host_log("gui.request_resize(%ux%u)", width, height);
+		return host::on_main_thread() &&
+			   host::resize_editor_window(int(width), int(height));
+	},
+	[](const clap_host*) {
+		rv_host_log("gui.request_show: not supported");
+		return false;
+	},
+	[](const clap_host*) {
+		rv_host_log("gui.request_hide: not supported");
+		return false;
+	},
+	[](const clap_host*, bool destroyed) {
+		rv_host_log("gui.closed(was_destroyed=%d)", destroyed);
+	}
+};
+
+// Timers and descriptors run from the main loop (gui::pump): registered
+// from the main thread only, and dropped with the plugin
+std::vector<uint32_t> g_timers;
+std::vector<int> g_fds;
+
+bool register_timer(const clap_host*, uint32_t period_ms, uint32_t* id) {
+	auto* t = plugin_ext<clap_plugin_timer_support>(kTIMER_SUPPORTExt);
+	if (t == nullptr || t->on_timer == nullptr || !host::on_main_thread()) {
+		rv_host_log("timer_support.register_timer(%u ms): refused, %s",
+			period_ms,
+			t ? "not on the main thread" : "the plugin has no on_timer");
+		return false;
+	}
+
+	auto own = std::make_shared<uint32_t>(0);
+	*own = host::gui::add_timer(
+		period_ms, [t, own] { t->on_timer(g_plugin, *own); });
+	*id = *own;
+	g_timers.push_back(*id);
+	rv_host_log("timer_support.register_timer(%u ms) -> %u", period_ms, *id);
+	return true;
+}
+
+bool unregister_timer(const clap_host*, uint32_t id) {
+	auto it = std::find(g_timers.begin(), g_timers.end(), id);
+	if (it == g_timers.end() || !host::on_main_thread()) return false;
+	g_timers.erase(it);
+	rv_host_log("timer_support.unregister_timer(%u)", id);
+	return host::gui::remove_timer(id);
+}
+
+const clap_host_timer_support g_host_timer = { register_timer,
+	unregister_timer };
+
+#ifdef __linux__
+bool register_fd(const clap_host*, int fd, uint32_t flags) {
+	auto* f = plugin_ext<clap_plugin_posix_fd_support>(kPOSIX_FD_SUPPORTExt);
+	const bool ok = f != nullptr && f->on_fd != nullptr &&
+					host::on_main_thread() &&
+					host::gui::watch_fd(fd, flags, [f](int fd, uint32_t fl) {
+						f->on_fd(g_plugin, fd, fl);
+					});
+	if (ok) g_fds.push_back(fd);
+	rv_host_log("posix_fd_support.register_fd(%d, %x)%s", fd, flags,
+		ok ? "" : ": refused");
+	return ok;
+}
+
+bool modify_fd(const clap_host*, int fd, uint32_t flags) {
+	return host::on_main_thread() && host::gui::modify_fd(fd, flags);
+}
+
+bool unregister_fd(const clap_host*, int fd) {
+	if (!host::on_main_thread()) return false;
+	g_fds.erase(std::remove(g_fds.begin(), g_fds.end(), fd), g_fds.end());
+	rv_host_log("posix_fd_support.unregister_fd(%d)", fd);
+	return host::gui::unwatch_fd(fd);
+}
+
+const clap_host_posix_fd_support g_host_fd = { register_fd, modify_fd,
+	unregister_fd };
+#endif
+
 const void* host_get_extension(const clap_host*, const char* id) {
 	const void* ext = nullptr;
 	if (!std::strcmp(id, kLOGExt)) ext = &g_host_log;
@@ -98,6 +193,14 @@ const void* host_get_extension(const clap_host*, const char* id) {
 		ext = &g_host_params;
 	else if (!std::strcmp(id, kSTATEExt))
 		ext = &g_host_state;
+	else if (!std::strcmp(id, kGUIExt))
+		ext = &g_host_gui;
+	else if (!std::strcmp(id, kTIMER_SUPPORTExt))
+		ext = &g_host_timer;
+#ifdef __linux__
+	else if (!std::strcmp(id, kPOSIX_FD_SUPPORTExt))
+		ext = &g_host_fd;
+#endif
 
 	rv_host_log("host extension requested: %s (%s)%s", id, ext_name(id),
 		ext ? ", provided" : "");
@@ -168,6 +271,7 @@ public:
 		rv_host_log("clap_plugin @ %p: init=%p process=%p",
 			(const void*)plugin_, (void*)plugin_->init,
 			(void*)plugin_->process);
+		g_plugin = plugin_; // the plugin may register timers in init
 
 		host::step("init");
 		bool ok = plugin_->init(plugin_);
@@ -185,8 +289,11 @@ public:
 		state_ = (const clap_plugin_state*)plugin_->get_extension(
 			plugin_, kSTATEExt);
 
-		rv_host_log("params: %s, state: %s", params_ ? "yes" : "no",
-			state_ ? "yes" : "no");
+		gui_ = (const clap_plugin_gui*)plugin_->get_extension(
+			plugin_, kGUIExt);
+
+		rv_host_log("params: %s, state: %s, gui: %s", params_ ? "yes" : "no",
+			state_ ? "yes" : "no", gui_ ? "yes" : "no");
 		return true;
 	}
 
@@ -408,6 +515,59 @@ public:
 		return ok;
 	}
 
+	bool has_editor() const override { return gui_ != nullptr; }
+
+	bool open_editor(
+		const host::gui::Parent& parent, int* width, int* height) override {
+		using host::gui::Api;
+		const char* api = parent.api == Api::Win32 ? "win32"
+						  : parent.api == Api::Cocoa ? "cocoa"
+													 : "x11";
+
+		if (!gui_->is_api_supported(plugin_, api, false)) {
+			rv_host_log("gui.is_api_supported(\"%s\", embedded) -> false",
+				api);
+			return false;
+		}
+
+		const bool created = gui_->create(plugin_, api, false);
+		rv_host_log("gui.create(\"%s\") -> %d", api, created);
+		if (!created) return false;
+
+		uint32_t w = 0, h = 0;
+		if (gui_->get_size(plugin_, &w, &h)) {
+			*width = int(w);
+			*height = int(h);
+		}
+
+		clap_window window = {};
+		window.api = api;
+		if (parent.api == Api::X11)
+			window.x11 = (unsigned long)(uintptr_t)parent.handle;
+		else
+			window.ptr = parent.handle;
+
+		const bool parented = gui_->set_parent(plugin_, &window);
+		rv_host_log("gui.set_parent(%p) -> %d, size %ux%u", parent.handle,
+			parented, w, h);
+		if (!parented) {
+			gui_->destroy(plugin_);
+			return false;
+		}
+
+		const bool shown = gui_->show(plugin_);
+		rv_host_log("gui.show -> %d", shown);
+		gui_open_ = true;
+		return true;
+	}
+
+	void close_editor() override {
+		if (!gui_open_) return;
+		gui_->destroy(plugin_);
+		gui_open_ = false;
+		rv_host_log("gui.destroy");
+	}
+
 	void deactivate() override {
 		if (active_) plugin_->deactivate(plugin_);
 		active_ = false;
@@ -418,6 +578,15 @@ public:
 			plugin_->destroy(plugin_);
 			plugin_ = nullptr;
 		}
+
+		// What the plugin left registered must not call into it
+		for (uint32_t id : g_timers)
+			host::gui::remove_timer(id);
+		for (int fd : g_fds)
+			host::gui::unwatch_fd(fd);
+		g_timers.clear();
+		g_fds.clear();
+		g_plugin = nullptr;
 		if (inited_ && entry_ != nullptr) entry_->deinit();
 		inited_ = false;
 	}
@@ -493,6 +662,8 @@ private:
 	std::vector<host::ParamQueue::Change> changes_;
 	const clap_plugin_params* params_ = nullptr;
 	const clap_plugin_state* state_ = nullptr;
+	const clap_plugin_gui* gui_ = nullptr;
+	bool gui_open_ = false;
 	bool note_in_ = false;
 	bool active_ = false;
 	bool process_failed_ = false;

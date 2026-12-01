@@ -96,6 +96,10 @@ enum : VstInt32 { // AEffectOpcodes
 	effGetParamDisplay = 7,
 	effGetParamName = 8,
 	effMainsChanged = 12,
+	effEditGetRect = 13,
+	effEditOpen = 14,
+	effEditClose = 15,
+	effEditIdle = 19,
 	effGetChunk = 23,
 	effSetChunk = 24,
 	effProcessEvents = 25,
@@ -109,6 +113,7 @@ enum : VstInt32 { // AEffectOpcodes
 enum : VstInt32 { // AudioMasterOpcodes
 	audioMasterVersion = 1,
 	audioMasterWantMidi = 6,
+	audioMasterSizeWindow = 15,
 	audioMasterGetTime = 7,
 	audioMasterGetSampleRate = 16,
 	audioMasterGetBlockSize = 17,
@@ -120,6 +125,7 @@ enum : VstInt32 { // AudioMasterOpcodes
 };
 
 enum : VstInt32 {
+	effFlagsHasEditor = 1,
 	effFlagsCanReplacing = 16,
 	effFlagsProgramChunks = 32,
 	effFlagsIsSynth = 256,
@@ -131,6 +137,11 @@ enum : VstInt32 {
 	kVstTimeSigValid = 8192,
 	kVstProcessLevelUser = 1,
 	kVstProcessLevelRealtime = 2,
+};
+
+// The editor's rectangle, effEditGetRect
+struct ERect {
+	int16_t top, left, bottom, right;
 };
 
 typedef AEffect* (*VstEntry)(audioMasterCallback);
