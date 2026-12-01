@@ -122,6 +122,8 @@ static void run_scan(rv::InterfaceSet is) {
 	rv::vtbl::object_index_t objects;
 	if (!stopped()) classes.build();
 	if (!stopped()) rv::vtbl::reconstruct(classes, &ctors, &objects);
+	if (!stopped() && is.has(rv::Interface::VST2))
+		rv::vst2::type_object(classes, objects);
 	if (!stopped())
 		rv::debug::add_breakpoints(is, rv::get_detected_framework().fw);
 	if (!stopped()) rv::taint::run(is, classes, ctors, objects);

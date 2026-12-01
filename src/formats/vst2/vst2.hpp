@@ -1,5 +1,7 @@
 #pragma once
 
+#include "cxx/rtti/hierarchy.hpp"
+#include "cxx/vtable/ctors.hpp"
 #include <cstdint>
 #include <pro.h>
 
@@ -31,4 +33,15 @@ void label_entry();
 
 /** @brief Finds the entry point, the `AEffect` instances and the dispatcher */
 void scan();
+
+/**
+ * @brief Types `AEffect::object` as `AudioEffectX *` (or `AudioEffect *`) when
+ * every plugin object the `AEffect`s found point back to derives from it
+ *
+ * The classes come from @p objects: a class that stores an `AEffect` callback
+ * and a pointer to itself at the matching offsets. Replace is applied to the
+ * SDK's `void*` and is preceded with an info box. Runs after scan().
+ */
+void type_object(
+	const rtti::class_hierarchy& classes, const vtbl::object_index_t& objects);
 } // namespace rv::vst2

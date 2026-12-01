@@ -165,6 +165,16 @@ static void find_candidates(std::set<ea_t>& funcs) {
 
 namespace rv::vst2 {
 
+namespace {
+
+/** @brief The callbacks of the `AEffect`s found: (offset in it, function) */
+std::vector<std::pair<int64, ea_t>> g_callbacks;
+
+/** @brief Offset of `AEffect::object`, -1 if the layout lacks it */
+int64 g_object_off = -1;
+
+} // namespace
+
 /**
  * @brief Most derived vtables of the object behind an `AEffect`
  *
@@ -277,6 +287,19 @@ void scan() {
 	for (const aeffect_field_t& f : fields)
 		if (f.name == "object") object_off = f.off;
 
+	// for type_object(), once the classes are known
+	g_callbacks.clear();
+	g_object_off = object_off;
+	for (const aeffect_hit_t& h : all_hits) {
+		for (const aeffect_field_t& f : fields) {
+
+			auto v = h.fields.find(f.name);
+			if (v != h.fields.end() && v->second.v.t == val_t::ADDR &&
+				is_code_addr(v->second.v.ea))
+				g_callbacks.emplace_back(f.off, v->second.v.ea);
+		}
+	}
+
 	// Some plugins share a single dispatcher between classes
 	std::map<ea_t, std::vector<dispatcher_info_t>> results;
 	std::set<std::pair<ea_t, ea_t>> done; // (dispatcher, vtable)
@@ -310,4 +333,111 @@ void scan() {
 	for (const auto& [disp, infos] : results)
 		apply_dispatcher(infos);
 }
+/**
+ * @brief Whether class @p ti is @p base or has it as a non-virtual base at
+ * offset 0
+ */
+static bool derives_at_0(
+	const rtti::class_hierarchy& classes, ea_t ti, const char* base) {
+	const rtti::class_node* n = classes.find(ti);
+	if (n == nullptr) return false;
+	if (rtti::short_name(n->info.name) == base) return true;
+
+	for (const rtti::base_info& b : n->info.bases)
+		if (!b.is_virtual && b.offset == 0 && rtti::short_name(b.name) == base)
+			return true;
+	return false;
+}
+
+void type_object(
+	const rtti::class_hierarchy& classes, const vtbl::object_index_t& objects) {
+	if (g_object_off < 0 || g_callbacks.empty()) return;
+
+	// the classes that store a callback and a pointer to themselves, both in
+	// the same AEffect: P - X == offset of the callback - offset of object
+	std::set<ea_t> found;
+	for (const auto& [cb_off, func] : g_callbacks) {
+		auto [flo, fhi] = objects.funcs.equal_range(func);
+
+		for (auto f = flo; f != fhi; ++f) {
+			const auto [cls, at] = f->second;
+
+			auto [slo, shi] = objects.self.equal_range(cls);
+			for (auto s = slo; s != shi; ++s) {
+				const auto [self_at, k] = s->second;
+
+				if (k == 0 && at - self_at == cb_off - g_object_off)
+					found.insert(cls);
+			}
+		}
+	}
+	if (found.empty()) {
+		rv_log("AEffect::object: the class it points to is unknown, left "
+			   "as is");
+		return;
+	}
+
+	// the SDK class all of them are, with a typed vtable in the types
+	const char* sdk = nullptr;
+	for (const char* c : { "AudioEffectX", "AudioEffect" }) {
+		bool all = true;
+
+		for (const ea_t ti : found)
+			all = all && derives_at_0(classes, ti, c);
+		if (all) {
+			sdk = c;
+			break;
+		}
+	}
+
+	qstring names;
+	for (const ea_t ti : found) {
+		const rtti::class_node* n = classes.find(ti);
+		names.cat_sprnt("%s%s", names.empty() ? "" : ", ",
+			n != nullptr ? n->info.name.c_str() : "?");
+	}
+	if (sdk == nullptr) {
+		rv_log("AEffect::object points to %s, not a VST2 SDK class, left as is",
+			names.c_str());
+		return;
+	}
+
+	tinfo_t ae, cls;
+	if (!ae.get_named_type(nullptr, "AEffect") || !ae.is_udt() ||
+		!cls.get_named_type(nullptr, sdk) || !cls.is_udt()) {
+		rv_log("AEffect::object: AEffect or %s has no struct type", sdk);
+		return;
+	}
+
+	udm_t m;
+	m.name = "object";
+	const int idx = ae.find_udm(&m, STRMEM_NAME);
+	if (idx < 0) return;
+
+	tinfo_t want;
+	want.create_ptr(cls);
+	if (m.type == want) return; // done before
+
+	// only the SDK's untyped pointer is replaced, never a user's choice
+	if (!m.type.is_ptr() || !m.type.get_pointed_object().is_void()) {
+		rv_log("AEffect::object is typed %s, left as is", m.type.dstr());
+		return;
+	}
+
+	info("AUTOHIDE DATABASE\n"
+		 "REverb will retype AEffect::object from void * to %s *.\n\n"
+		 "It points to the plugin object (%s), which derives from the VST2 "
+		 "SDK class %s, so calls through it read as "
+		 "effect->object->processReplacing(...).\n\n"
+		 "The type changes in this database only and can be reverted in "
+		 "Local Types.",
+		sdk, names.c_str(), sdk);
+
+	if (ae.set_udm_type(size_t(idx), want) != TERR_OK) {
+		rv_log("AEffect::object: retyping to %s * failed", sdk);
+		return;
+	}
+	rv_log("AEffect::object retyped %s * (%s)", sdk, names.c_str());
+}
+
 } // namespace rv::vst2
