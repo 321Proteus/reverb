@@ -13,6 +13,8 @@
 #include <name.hpp>
 #include <ua.hpp>
 #include <xref.hpp>
+#include <typeinf.hpp>
+#include <set>
 
 namespace rv::taint {
 
@@ -76,6 +78,51 @@ void engine_t::run() {
 	}
 }
 
+/**
+ * @brief Decompiles the direct callees of @p cf that have no user prototype,
+ * so Hex-Rays stores the prototype it finds for them
+ *
+ * At scan time a callee may not have been decompiled yet, and the call is
+ * shown with a guess from its registers that can drop the audio arguments:
+ * `v6 = (int)inputs; f(object, v6)`.
+ *
+ * @return Whether a callee's prototype changed: @p cf is stale then
+ */
+static bool settle_callees(cfunc_t* cf) {
+	constexpr int MAX_CALLEES = 32;
+
+	struct finder_t : public ctree_visitor_t {
+		std::set<ea_t> callees;
+		finder_t() : ctree_visitor_t(CV_FAST) {}
+		int idaapi visit_expr(cexpr_t* e) override {
+			if (e->op != cot_call) return 0;
+			const cexpr_t* fn = strip_casts(e->x);
+			if (fn->op == cot_obj) callees.insert(fn->obj_ea);
+			return 0;
+		}
+	} f;
+
+	f.apply_to(&cf->body, nullptr);
+
+	bool changed = false;
+	int n = 0;
+	for (const ea_t c : f.callees) {
+		const ea_t t = resolve_thunk(c);
+		if (t == cf->entry_ea || is_library(t) || is_userti(t)) continue;
+		if (++n > MAX_CALLEES) break;
+
+		qstring before, after;
+		tinfo_t ti;
+
+		if (get_tinfo(&ti, t)) ti.print(&before);
+		if (decompile_at(t) == nullptr) continue;
+
+		if (get_tinfo(&ti, t)) ti.print(&after);
+		changed |= before != after;
+	}
+	return changed;
+}
+
 void engine_t::analyze(ea_t ea) {
 	func_rec_t& rec = funcs_[ea];
 	rec.queued = false;
@@ -87,6 +134,12 @@ void engine_t::analyze(ea_t ea) {
 		}
 		return;
 	}
+
+	// once: callees decompiled first, then this again if they changed
+	if (rec.runs == 0)
+		if (cfuncptr_t first = decompile_at(ea);
+			first != nullptr && settle_callees(&*first))
+			mark_cfunc_dirty(ea);
 
 	rec.runs++;
 
