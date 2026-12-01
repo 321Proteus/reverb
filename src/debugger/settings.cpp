@@ -30,7 +30,8 @@ enum : nodeidx_t {
 	FLAG_PAUSED = 2,
 	FLAG_FAST = 4,
 	FLAG_NO_PROCESS = 8,
-	FLAG_STEP = 16
+	FLAG_STEP = 16,
+	FLAG_NO_GUI = 32, // set when off: saved before it existed means on
 };
 
 host_settings_t load_settings() {
@@ -50,6 +51,7 @@ host_settings_t load_settings() {
 	s.realtime = (f & FLAG_FAST) == 0;
 	s.process = (f & FLAG_NO_PROCESS) == 0;
 	s.step = (f & FLAG_STEP) != 0;
+	s.gui = (f & FLAG_NO_GUI) == 0;
 	n.supstr(&s.signal, SET_SIGNAL);
 	n.supstr(&s.extra, SET_EXTRA);
 	n.supstr(&s.remote_minihost, SET_REMOTE_MINIHOST);
@@ -69,7 +71,7 @@ void save_settings(const host_settings_t& s) {
 	n.altset(SET_FLAGS,
 		(s.notes ? FLAG_NOTES : 0) | (s.paused ? FLAG_PAUSED : 0) |
 			(s.realtime ? 0 : FLAG_FAST) | (s.process ? 0 : FLAG_NO_PROCESS) |
-			(s.step ? FLAG_STEP : 0));
+			(s.step ? FLAG_STEP : 0) | (s.gui ? 0 : FLAG_NO_GUI));
 	n.supset(SET_SIGNAL, s.signal.c_str());
 	n.supset(SET_EXTRA, s.extra.c_str());
 	n.supset(SET_REMOTE_MINIHOST, s.remote_minihost.c_str());

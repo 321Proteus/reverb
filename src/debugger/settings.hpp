@@ -24,6 +24,7 @@ struct host_settings_t {
 	bool step = false; ///< Wait before each lifecycle phase for Next step
 	bool realtime = true;
 	bool process = true;
+	bool gui = true; ///< Open the plugin's editor at start (else --no-gui)
 	qstring extra;		///< Appended to the arguments as typed
 	qstring state_file; ///< Loaded after init (--state); empty for none
 
