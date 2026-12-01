@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -69,6 +70,7 @@ struct clap_host_thread_check {
 	[](const clap_host*) { return host::on_audio_thread(); } };
 
 std::atomic<bool> g_callback_requested{ false };
+std::atomic<bool> g_flush_requested{ false };
 
 // The plugin tells about its parameters and state: logged only
 struct clap_host_params {
@@ -82,7 +84,8 @@ struct clap_host_params {
 	[](const clap_host*, uint32_t id, uint32_t flags) {
 		rv_host_log("params.clear(#%u, flags=%x)", id, flags);
 	},
-	[](const clap_host*) {} // flushed with the next block, or by set
+	// The next block takes the changes; inactive, idle() flushes them
+	[](const clap_host*) { g_flush_requested = true; }
 };
 
 struct clap_host_state {
@@ -202,6 +205,15 @@ const void* host_get_extension(const clap_host*, const char* id) {
 		ext = &g_host_fd;
 #endif
 
+	// Some plugins ask again before each use: logged the first time
+	static std::mutex mutex;
+	static std::vector<std::string> seen;
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		if (std::find(seen.begin(), seen.end(), id) != seen.end()) return ext;
+		seen.push_back(id);
+	}
+
 	rv_host_log("host extension requested: %s (%s)%s", id, ext_name(id),
 		ext ? ", provided" : "");
 	return ext;
@@ -301,6 +313,10 @@ public:
 		if (plugin_ != nullptr && g_callback_requested.exchange(false) &&
 			plugin_->on_main_thread)
 			plugin_->on_main_thread(plugin_);
+
+		// Active, the plugin's edits come out of process() instead
+		if (g_flush_requested.exchange(false) && !active_ && params_ != nullptr)
+			flush({});
 	}
 
 	void describe() const override {
@@ -460,14 +476,7 @@ public:
 		}
 
 		clap_event_param_value e = param_event(id, plain);
-		const clap_event_header* h = &e.header;
-
-		EventList list = { &h, 1 };
-		const clap_input_events in = { &list, &events_size, &events_get };
-		const clap_output_events out = { this, &events_push };
-
-		params_->flush(plugin_, &in, &out);
-
+		flush({ &e.header });
 		return true;
 	}
 
@@ -646,9 +655,37 @@ private:
 				return true;
 		return false;
 	}
+	// params.flush on the main thread, with @p events as its input
+	void flush(std::vector<const clap_event_header*> events) {
+		EventList list = { events.data(), uint32_t(events.size()) };
+		const clap_input_events in = { &list, &events_size, &events_get };
+		const clap_output_events out = { this, &events_push };
+		params_->flush(plugin_, &in, &out);
+	}
+
+	// What the plugin sends back: its edits are logged (host::report_edit),
+	// the rest (note ends, ...) dropped
 	static bool events_push(
-		const clap_output_events*, const clap_event_header*) {
-		return true; // parameter changes and note ends: dropped for now
+		const clap_output_events*, const clap_event_header* e) {
+		if (e == nullptr || e->space_id != CLAP_CORE_EVENT_SPACE_ID)
+			return true;
+
+		switch (e->type) {
+		case CLAP_EVENT_PARAM_VALUE:
+			host::report_edit(host::Edit::Change,
+				((const clap_event_param_value*)e)->param_id);
+			break;
+		case CLAP_EVENT_PARAM_GESTURE_BEGIN:
+			host::report_edit(host::Edit::Begin,
+				((const clap_event_param_gesture*)e)->param_id);
+			break;
+		case CLAP_EVENT_PARAM_GESTURE_END:
+			host::report_edit(host::Edit::End,
+				((const clap_event_param_gesture*)e)->param_id);
+			break;
+		default: break;
+		}
+		return true;
 	}
 
 	std::vector<host::Channels> ins_, outs_;

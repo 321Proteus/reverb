@@ -106,7 +106,14 @@ enum : uint16_t {
 	CLAP_EVENT_NOTE_ON = 0,
 	CLAP_EVENT_NOTE_OFF = 1,
 	CLAP_EVENT_PARAM_VALUE = 5,
+	CLAP_EVENT_PARAM_GESTURE_BEGIN = 7,
+	CLAP_EVENT_PARAM_GESTURE_END = 8,
 	CLAP_EVENT_TRANSPORT = 9,
+};
+
+struct clap_event_param_gesture {
+	clap_event_header header;
+	uint32_t param_id;
 };
 
 struct clap_event_note {

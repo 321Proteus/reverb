@@ -48,6 +48,20 @@ bool should_log(VstInt32 opcode) {
 VstIntPtr host_callback(AEffect*, VstInt32 opcode, VstInt32 index,
 	VstIntPtr value, void* ptr, float) {
 
+	// Edits, from the editor mostly: logged by name (host::report_edit)
+	switch (opcode) {
+	case audioMasterAutomate:
+		host::report_edit(host::Edit::Change, uint32_t(index));
+		return 0;
+	case audioMasterBeginEdit:
+		host::report_edit(host::Edit::Begin, uint32_t(index));
+		return 1;
+	case audioMasterEndEdit:
+		host::report_edit(host::Edit::End, uint32_t(index));
+		return 1;
+	default: break;
+	}
+
 	if (should_log(opcode)) {
 		if (opcode == audioMasterCanDo && ptr != nullptr)
 			rv_host_log("audioMaster(canDo \"%s\")", (const char*)ptr);

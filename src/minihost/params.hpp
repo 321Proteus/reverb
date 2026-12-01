@@ -31,4 +31,11 @@ bool save_state_file(PluginHost& host, const std::string& path);
 /** @brief Reads @p path and hands it to the plugin as its state */
 bool load_state_file(PluginHost& host, const std::string& path);
 
+/**
+ * @brief Logs the edits report_edit() queued, by name and with the value the
+ * plugin shows: once a gesture ends, or a few times a second without one.
+ * From the main loop.
+ */
+void log_edits(PluginHost& host);
+
 } // namespace rv::host

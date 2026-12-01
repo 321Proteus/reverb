@@ -375,6 +375,7 @@ int main(int argc, char** argv) {
 		while (engine->busy() && !g_quit) {
 			host->idle();
 			run_tasks(*host);
+			log_edits(*host);
 			pump_main_thread(10);
 		}
 		engine->describe();
@@ -385,6 +386,7 @@ int main(int argc, char** argv) {
 		while (!g_quit) {
 			host->idle();
 			run_tasks(*host);
+			log_edits(*host);
 			editor_window_tick(*host);
 			if (g_info.exchange(false)) {
 				host->describe();

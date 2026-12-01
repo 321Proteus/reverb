@@ -131,6 +131,19 @@ private:
 	std::vector<Change> changes_;
 };
 
+/** @brief What the plugin reports about a parameter it changes */
+enum class Edit {
+	Begin,	///< A gesture starts (a knob is grabbed)
+	Change, ///< The value changed
+	End,	///< The gesture ends
+};
+
+/**
+ * @brief The plugin changed parameter @p id, usually from its editor. Safe on
+ * any thread: the main loop logs the edits (see log_edits() in params.hpp)
+ */
+void report_edit(Edit what, uint32_t id);
+
 /// True on the thread that runs main() (see mark_main_thread)
 bool on_main_thread();
 /// True on the engine's audio thread

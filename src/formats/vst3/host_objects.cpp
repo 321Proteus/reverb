@@ -145,22 +145,30 @@ tresult RV_PLUGIN_API stream_tell(IBStream* self, int64* pos) {
 IBStream_vtbl g_stream_vtbl = { stream_qi, no_ref<IBStream>, no_ref<IBStream>,
 	stream_read, stream_write, stream_seek, stream_tell };
 
-// Edits the plugin reports (from its GUI or automation): logged
-std::atomic<int> g_edits_logged{ 0 };
+// Edits the plugin reports (from its GUI or automation)
+host::ParamQueue* g_edit_queue = nullptr;
 
 tresult RV_PLUGIN_API handler_qi(
 	IComponentHandler* self, const char* iid, void** obj) {
 	return query(self, iid, IID_IComponentHandler, obj);
 }
 
-tresult RV_PLUGIN_API handler_edit(IComponentHandler*, ParamID) {
+tresult RV_PLUGIN_API handler_begin(IComponentHandler*, ParamID id) {
+	host::report_edit(host::Edit::Begin, id);
 	return kResultOk;
 }
 
+// The controller has the value already: the processor gets it with the next
+// block, as a host passes automation on
 tresult RV_PLUGIN_API handler_perform(
 	IComponentHandler*, ParamID id, ParamValue v) {
-	if (g_edits_logged++ < 5)
-		rv_host_log("performEdit(#%u, %.4f) (logged the first 5 times)", id, v);
+	if (g_edit_queue != nullptr) g_edit_queue->push(id, v);
+	host::report_edit(host::Edit::Change, id);
+	return kResultOk;
+}
+
+tresult RV_PLUGIN_API handler_end(IComponentHandler*, ParamID id) {
+	host::report_edit(host::Edit::End, id);
 	return kResultOk;
 }
 
@@ -170,7 +178,7 @@ tresult RV_PLUGIN_API handler_restart(IComponentHandler*, int32 flags) {
 }
 
 IComponentHandler_vtbl g_handler_vtbl = { handler_qi, no_ref<IComponentHandler>,
-	no_ref<IComponentHandler>, handler_edit, handler_perform, handler_edit,
+	no_ref<IComponentHandler>, handler_begin, handler_perform, handler_end,
 	handler_restart };
 IComponentHandler g_handler = { &g_handler_vtbl };
 

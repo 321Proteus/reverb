@@ -1,9 +1,12 @@
 #include "params.hpp"
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
+#include <mutex>
 
 namespace rv::host {
 
@@ -213,6 +216,91 @@ bool load_state_file(PluginHost& host, const std::string& path) {
 
 	rv_host_log("state loaded");
 	return true;
+}
+
+// Edits: queued from any thread, logged from the main loop
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+struct EditEvent {
+	Edit what;
+	uint32_t id;
+};
+
+std::mutex g_edits_mutex;
+std::vector<EditEvent> g_edits;
+// While the main thread is held (a breakpoint, a step), the oldest stay
+constexpr size_t kMaxQueuedEdits = 4096;
+
+// What the main loop knows of each edited parameter
+struct EditState {
+	bool gesture = false; ///< Between Begin and End
+	bool pending = false; ///< Changed since last logged
+	bool ended = false;	  ///< A gesture ended: logged at once
+	Clock::time_point last;
+};
+std::map<uint32_t, EditState> g_edit_state;
+std::map<uint32_t, size_t> g_index_of; // id -> index, for the names
+
+// Changes outside a gesture (automation, a click) are logged this often
+constexpr auto kEditInterval = std::chrono::milliseconds(250);
+
+void log_edit(const PluginHost& host, uint32_t id) {
+	auto it = g_index_of.find(id);
+	Param p;
+	if (it == g_index_of.end() || !host.param(it->second, &p) || p.id != id) {
+		// First edit, or the plugin rescanned: index them again
+		g_index_of.clear();
+		for (size_t i = 0, n = host.param_count(); i < n; i++)
+			if (host.param(i, &p)) g_index_of[p.id] = i;
+		it = g_index_of.find(id);
+	}
+
+	if (it == g_index_of.end() || !host.param(it->second, &p)) {
+		rv_host_log("edited #%u (not a listed parameter)", id);
+		return;
+	}
+
+	rv_host_log("edited [%zu] #%u %s: %s (%.4f)", it->second, id,
+		p.name.c_str(), p.text.empty() ? "?" : p.text.c_str(), p.value);
+}
+
+} // namespace
+
+void report_edit(Edit what, uint32_t id) {
+	std::lock_guard<std::mutex> lock(g_edits_mutex);
+	if (g_edits.size() < kMaxQueuedEdits) g_edits.push_back({ what, id });
+}
+
+void log_edits(PluginHost& host) {
+	std::vector<EditEvent> events;
+	{
+		std::lock_guard<std::mutex> lock(g_edits_mutex);
+		events.swap(g_edits);
+	}
+
+	for (const EditEvent& e : events) {
+		EditState& s = g_edit_state[e.id];
+		switch (e.what) {
+		case Edit::Begin:  s.gesture = true; break;
+		case Edit::Change: s.pending = true; break;
+		case Edit::End:
+			s.gesture = false;
+			s.pending = s.ended = true;
+			break;
+		}
+	}
+
+	const Clock::time_point now = Clock::now();
+	for (auto& [id, s] : g_edit_state) {
+		if (!s.pending || s.gesture) continue;
+		if (!s.ended && now - s.last < kEditInterval) continue;
+		log_edit(host, id);
+		s.pending = s.ended = false;
+		s.last = now;
+	}
 }
 
 } // namespace rv::host

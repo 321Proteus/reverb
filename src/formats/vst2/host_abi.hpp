@@ -111,6 +111,7 @@ enum : VstInt32 { // AEffectOpcodes
 };
 
 enum : VstInt32 { // AudioMasterOpcodes
+	audioMasterAutomate = 0,
 	audioMasterVersion = 1,
 	audioMasterWantMidi = 6,
 	audioMasterSizeWindow = 15,
@@ -122,6 +123,8 @@ enum : VstInt32 { // AudioMasterOpcodes
 	audioMasterGetProductString = 33,
 	audioMasterGetVendorVersion = 34,
 	audioMasterCanDo = 37,
+	audioMasterBeginEdit = 43,
+	audioMasterEndEdit = 44,
 };
 
 enum : VstInt32 {

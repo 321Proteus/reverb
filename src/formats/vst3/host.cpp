@@ -453,6 +453,7 @@ private:
 		}
 
 		IEditController_vtbl* v = controller_->__vftable;
+		g_edit_queue = &pending_; // before the handler: edits may come at once
 		v->setComponentHandler(controller_, &g_handler);
 
 		// The controller learns the component's state
@@ -505,6 +506,7 @@ private:
 		if (view_ != nullptr) release_view();
 
 		controller_->__vftable->setComponentHandler(controller_, nullptr);
+		g_edit_queue = nullptr;
 		if (!shared_controller_) {
 			if (connected_) connect_points(false);
 			controller_->__vftable->terminate(controller_);
