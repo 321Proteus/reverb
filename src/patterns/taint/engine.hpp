@@ -61,6 +61,22 @@ struct func_rec_t {
 };
 
 /**
+ * @brief A call with audio arguments that is not a plain direct call
+ */
+struct call_note_t {
+	enum kind_t {
+		VIRTUAL,  /**< Resolved through RTTI and followed */
+		INDIRECT, /**< Not followed */
+		LIBRARY,  /**< Into library code without a model */
+	} kind = INDIRECT;
+	ea_t site = BADADDR;	   /**< The call */
+	ea_t func = BADADDR;	   /**< The function making it */
+	std::vector<ea_t> targets; /**< VIRTUAL: the functions followed */
+	qstring what; /**< How it was resolved, why not, or the library name */
+	qstring args; /**< Tainted arguments: `1 *2`, arg 1 and what 2 points to */
+};
+
+/**
  * @brief Limits of a propagation, hits are logged
  */
 struct engine_limits_t {
@@ -102,6 +118,17 @@ public:
 	/** @brief Number of limit hits: depth, function count and walks */
 	int cap_hits() const { return cap_hits_; }
 
+	/** @brief The calls that are not plain direct calls, in walk order */
+	const std::vector<call_note_t>& notes() const { return notes_; }
+
+	/** @brief Bits of a call edge */
+	enum : uchar { E_DIRECT = 1, E_VIRTUAL = 2 };
+
+	/** @brief (caller, callee) -> E_DIRECT / E_VIRTUAL of the tainted calls */
+	const std::map<std::pair<ea_t, ea_t>, uchar>& edges() const {
+		return edges_;
+	}
+
 	/** @brief call_hook_t: resolves a call and feeds its callee */
 	taint_val_t on_call(taint_walker_t& w, cexpr_t* call) override;
 
@@ -114,6 +141,8 @@ private:
 	ea_t cur_ = BADADDR;	/**< Function being walked */
 	std::set<ea_t> logged_; /**< Call sites and imports already logged */
 	int cap_hits_ = 0;
+	std::vector<call_note_t> notes_;
+	std::map<std::pair<ea_t, ea_t>, uchar> edges_;
 
 	/** @brief Queues @p ea unless it is queued already */
 	void enqueue(ea_t ea);
@@ -142,9 +171,10 @@ private:
 	 * virtual one, and returns what it hands back
 	 *
 	 * @param this_delta Added to `this` (argument 0) by an adjustor thunk
+	 * @param virt       A resolved virtual call
 	 */
 	taint_val_t follow(taint_walker_t& w, cexpr_t* call, ea_t target,
-		const site_t& site, sval_t this_delta = 0);
+		const site_t& site, sval_t this_delta = 0, bool virt = false);
 
 	/**
 	 * @brief A call into library code, by its model

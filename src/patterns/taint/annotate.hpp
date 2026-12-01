@@ -11,6 +11,17 @@
 namespace rv::taint {
 
 /**
+ * @brief A seed as text: `vst2_processReplacing(outputs), VST2 process
+ * outputs`
+ */
+qstring seed_label(const seed_t& s);
+
+/**
+ * @brief The seed bits of everything a function is entered with
+ */
+uint64 entry_seeds(const entry_t& e);
+
+/**
  * @brief Comments every walked function as DSP, with the seeds that reach it,
  * and names its tainted locals `sigN`
  *

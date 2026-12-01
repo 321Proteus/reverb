@@ -21,8 +21,7 @@ static qstring func_name(ea_t ea) {
 	return n;
 }
 
-/** @brief `vst2_processReplacing(outputs), VST2 process outputs` */
-static qstring seed_label(const seed_t& s) {
+qstring seed_label(const seed_t& s) {
 	const int arg = s.spec->arg;
 	qstring an;
 
@@ -39,8 +38,7 @@ static qstring seed_label(const seed_t& s) {
 	return r;
 }
 
-/** @brief The seed bits of everything a function is entered with */
-static uint64 entry_seeds(const entry_t& e) {
+uint64 entry_seeds(const entry_t& e) {
 	uint64 bits = 0;
 	for (const auto& [pos, v] : e.args)
 		bits |= v.seeds;

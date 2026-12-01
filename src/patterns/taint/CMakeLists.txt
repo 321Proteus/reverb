@@ -12,4 +12,6 @@ target_sources(reverb PRIVATE
     library.hpp
     engine.cpp
     engine.hpp
+    view.cpp
+    view.hpp
 )

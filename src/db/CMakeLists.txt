@@ -2,6 +2,8 @@ target_sources(reverb PRIVATE
     comments.cpp
     comments.hpp
     func_iter.hpp
+    graph.cpp
+    graph.hpp
     members.cpp
     members.hpp
     names.hpp
@@ -11,6 +13,8 @@ target_sources(reverb PRIVATE
     report.hpp
     refs.hpp
     segments.hpp
+    tree.cpp
+    tree.hpp
     type_name.hpp
     types.hpp
 )

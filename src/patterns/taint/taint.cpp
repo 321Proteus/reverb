@@ -1,6 +1,8 @@
 #include "taint.hpp"
 #include "annotate.hpp"
 #include "engine.hpp"
+#include "view.hpp"
+#include "ui/signal_view.hpp"
 #include "core/log.hpp"
 #include "ui/progress.hpp"
 #include "decomp/analysis.hpp"
@@ -61,7 +63,10 @@ static void log_results(const engine_t& eng) {
 void run(InterfaceSet is, const rtti::class_hierarchy& classes) {
 	const std::vector<seed_t> seeds = find_seeds(is);
 	rv_log("Taint: %u seed(s) found", unsigned(seeds.size()));
-	if (seeds.empty()) return;
+	if (seeds.empty()) {
+		signal_view::clear_stored(); // from an earlier scan
+		return;
+	}
 
 	const std::vector<const dir_spec_t*> dirs = find_dirs(is);
 
@@ -81,6 +86,7 @@ void run(InterfaceSet is, const rtti::class_hierarchy& classes) {
 	// a partial walk would replace the comments of a complete one
 	if (ui::progress_t::cancelled()) return;
 	annotate(eng, seeds);
+	signal_view::publish(signal_tree(eng, seeds), signal_graph(eng, seeds));
 }
 
 } // namespace rv::taint

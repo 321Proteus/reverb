@@ -142,6 +142,18 @@ static size_t declared_args(const cexpr_t* call) {
 	return std::min(n, ft.size());
 }
 
+/** @brief The tainted arguments of @p e: `1 *2`, arg 1 and what 2 points to */
+static qstring args_str(const entry_t& e) {
+	qstring which;
+	for (const auto& [pos, v] : e.args)
+		which.cat_sprnt(" %d", pos);
+
+	int last = -1;
+	for (const auto& [k, v] : e.mem)
+		if (k.first != last) which.cat_sprnt(" *%d", last = k.first);
+	return which.empty() ? which : which.substr(1);
+}
+
 taint_val_t engine_t::library_call(taint_walker_t& w, cexpr_t* call,
 	const qstring& name, const std::vector<taint_val_t>& vals, bool any) {
 	const lib_model_t m = lib_model(name.c_str());
@@ -174,8 +186,16 @@ taint_val_t engine_t::library_call(taint_walker_t& w, cexpr_t* call,
 			if (v.is_sample()) r.merge(v);
 	}
 
-	if (r.empty() && once(call->ea))
+	if (r.empty() && once(call->ea)) {
 		rv_log("Taint: %a passes audio to library %s", call->ea, name.c_str());
+
+		call_note_t n;
+		n.kind = call_note_t::LIBRARY;
+		n.site = call->ea;
+		n.func = cur_;
+		n.what = name;
+		notes_.push_back(std::move(n));
+	}
 
 	return r;
 }
@@ -232,11 +252,21 @@ taint_val_t engine_t::on_call(taint_walker_t& w, cexpr_t* call) {
 			}
 			rv_log("Taint: %a virtual call -> %s (%s)", call->ea, names.c_str(),
 				how.c_str());
+
+			call_note_t n;
+			n.kind = call_note_t::VIRTUAL;
+			n.site = call->ea;
+			n.func = cur_;
+			for (const vtbl::vtarget_t& t : ts)
+				n.targets.push_back(t.func);
+			n.what = how;
+			n.args = args_str(site.e);
+			notes_.push_back(std::move(n));
 		}
 
 		taint_val_t r;
 		for (const vtbl::vtarget_t& t : ts)
-			r.merge(follow(w, call, t.func, site, t.this_delta));
+			r.merge(follow(w, call, t.func, site, t.this_delta, true));
 		return r;
 	}
 
@@ -244,17 +274,17 @@ taint_val_t engine_t::on_call(taint_walker_t& w, cexpr_t* call) {
 		how.sprnt("%u candidates (%s)", unsigned(ts.size()), how.c_str());
 
 	if (once(call->ea)) {
-		// `1 *2`: arg 1 is tainted, arg 2 points at taint
-		qstring which;
-		for (const auto& [pos, v] : site.e.args)
-			which.cat_sprnt(" %d", pos);
-		int last = -1;
+		call_note_t n;
+		n.kind = call_note_t::INDIRECT;
+		n.site = call->ea;
+		n.func = cur_;
+		n.what = how;
+		n.args = args_str(site.e);
 
-		for (const auto& [k, v] : site.e.mem)
-			if (k.first != last) which.cat_sprnt(" *%d", last = k.first);
 		rv_log("Taint: %a indirect call with audio arguments (%s), "
 			   "unresolved: %s",
-			call->ea, which.c_str() + 1, how.c_str());
+			call->ea, n.args.c_str(), how.c_str());
+		notes_.push_back(std::move(n));
 	}
 
 	w.add_role(R_PASS);
@@ -262,7 +292,7 @@ taint_val_t engine_t::on_call(taint_walker_t& w, cexpr_t* call) {
 }
 
 taint_val_t engine_t::follow(taint_walker_t& w, cexpr_t* call, ea_t target,
-	const site_t& site, sval_t this_delta) {
+	const site_t& site, sval_t this_delta, bool virt) {
 	const size_t nargs = site.vals.size();
 
 	if (is_library(target)) {
@@ -311,6 +341,7 @@ taint_val_t engine_t::follow(taint_walker_t& w, cexpr_t* call, ea_t target,
 	if (rec.first_caller == BADADDR && rec.depth != 0) rec.first_caller = cur_;
 
 	rec.callers.insert(cur_);
+	edges_[{ cur_, callee }] |= virt ? E_VIRTUAL : E_DIRECT;
 	if (rec.site.empty()) rec.site = call->x->type;
 	if (rec.entry.merge(e)) enqueue(callee);
 

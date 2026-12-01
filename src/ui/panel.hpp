@@ -8,6 +8,12 @@ class TWidget; // IDA's widget (kernwin.hpp)
  */
 namespace rv::panel {
 
+/** @brief Title of the panel, also the name of its widget */
+inline constexpr const char* TITLE = "REverb plugin report";
+
+/** @brief The REverb icon, -1 if it could not be loaded */
+int icon();
+
 /** @brief Registers the subview action and its menu entry */
 void init();
 
