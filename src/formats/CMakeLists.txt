@@ -8,4 +8,7 @@ add_subdirectory(vst2)
 add_subdirectory(vst3)
 add_subdirectory(clap)
 
-rv_host_sources(host.hpp host_registry.cpp)
+target_sources(reverb-minihost PRIVATE
+host.hpp
+host_registry.cpp
+)

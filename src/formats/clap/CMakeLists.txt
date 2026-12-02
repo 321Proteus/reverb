@@ -16,4 +16,7 @@ target_sources(reverb PRIVATE
 
 rv_embed_types(clap)
 
-rv_host_sources(host.cpp host_abi.hpp)
+target_sources(reverb-minihost PRIVATE
+    host.cpp
+    host_abi.hpp
+)
