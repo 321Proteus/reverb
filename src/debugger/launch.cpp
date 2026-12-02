@@ -212,8 +212,6 @@ static qstring settings_args(const host_settings_t& s, Interface format) {
 		a.cat_sprnt(" --rate %d", s.sample_rate);
 	if (s.block_size != def.block_size)
 		a.cat_sprnt(" --block %d", s.block_size);
-	if (s.signal != def.signal) a.cat_sprnt(" --signal %s", s.signal.c_str());
-	if (!s.notes) a += " --no-notes";
 	if (s.paused) a += " --paused";
 	if (s.step) a += " --step";
 	if (!s.realtime) a += " --fast";

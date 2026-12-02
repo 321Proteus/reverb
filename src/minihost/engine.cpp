@@ -24,9 +24,12 @@ void Channels::resize(uint32_t channels, uint32_t frames) {
 		ptrs_[c] = data_[c].data();
 }
 
-void Channels::fill(const float* src, uint32_t frames) {
-	for (auto& ch : data_)
-		std::copy(src, src + frames, ch.begin());
+void Channels::fill(
+	const float* const* stereo, uint32_t frames, uint32_t from, uint32_t to) {
+	to = std::min<uint32_t>(to, uint32_t(data_.size()));
+	for (uint32_t c = from; c < to; c++)
+		std::copy(stereo[(c - from) % 2], stereo[(c - from) % 2] + frames,
+			data_[c].begin());
 }
 
 void Channels::clear(uint32_t frames) {
@@ -52,27 +55,7 @@ float Channels::peak(uint32_t frames) const {
 
 // Engine
 
-std::optional<Signal> parse_signal(const std::string& name) {
-
-	switch (str_cth(name.c_str())) {
-	case str_cth("silence"): return Signal::SILENCE;
-	case str_cth("impulse"): return Signal::IMPULSE;
-	case str_cth("sine"):	 return Signal::SINE;
-	case str_cth("noise"):	 return Signal::NOISE;
-	default:				 return std::nullopt;
-	}
-}
-
-static const char* signal_name(Signal s) {
-	switch (s) {
-	case Signal::SILENCE: return "silence";
-	case Signal::IMPULSE: return "impulse";
-	case Signal::SINE:	  return "sine";
-	default:			  return "noise";
-	}
-}
-
-static const double TWO_PI = 6.283185307179586;
+static const char* const kTargetNames[] = { "main", "side", "note" };
 
 static double to_db(float v) {
 	return v > 0.f ? 20.0 * std::log10(v) : -INFINITY;
@@ -92,7 +75,12 @@ bool Engine::start() {
 	}
 
 	active_ = true;
-	input_.assign(s.block_size, 0.f);
+	for (auto* v : { &main_l_, &main_r_, &side_l_, &side_r_ })
+		v->assign(s.block_size, 0.f);
+	main_in_[0] = main_l_.data();
+	main_in_[1] = main_r_.data();
+	side_in_[0] = side_l_.data();
+	side_in_[1] = side_r_.data();
 	out_l_.assign(s.block_size, 0.f);
 	out_r_.assign(s.block_size, 0.f);
 	out_[0] = out_l_.data();
@@ -116,9 +104,11 @@ bool Engine::start() {
 	quit_ = false;
 	thread_ = std::thread(&Engine::thread_main, this);
 
-	rv_host_log("activated at %.0f Hz, %u frames per block; input %s%s",
-		s.sample_rate, s.block_size, signal_name(opts_.signal),
-		opts_.notes ? ", a note every second" : "");
+	rv_host_log("activated at %.0f Hz, %u frames per block", s.sample_rate,
+		s.block_size);
+	rv_host_log("The input is silent by default: use 'signal' and 'note' to "
+				"play something "
+				"(see --help)");
 	return true;
 }
 
@@ -158,6 +148,37 @@ void Engine::describe() const {
 	rv_host_log("engine %s, %llu blocks run, output peak %.1f dBFS", state,
 		(unsigned long long)blocks_.load(), to_db(peak_.load()));
 
+	{
+		std::string line = "input:";
+		std::lock_guard<std::mutex> lock(input_mutex_);
+
+		for (int t = 0; t < TARGETS; t++) {
+			const Player& p = shown_[t];
+			line += std::string(t ? ", " : " ") + kTargetNames[t] + " ";
+
+			if (!p.playing) {
+				line += "silent";
+				continue;
+			}
+
+			line += p.clip->name;
+			char buf[48];
+
+			if (p.passes == 0) {
+				std::snprintf(buf, sizeof(buf), " (pass %lld, looping)",
+					(long long)p.pass);
+			} else if (p.passes > 1) {
+				std::snprintf(buf, sizeof(buf), " (pass %lld of %lld)",
+					(long long)p.pass, (long long)p.passes);
+			} else {
+				buf[0] = 0;
+			}
+
+			line += buf;
+		}
+		rv_host_log("%s", line.c_str());
+	}
+
 	if (!stream_) rv_host_log("audio output: none (not in real time)");
 	else if (!output_->audible())
 		rv_host_log("audio output: %s", output_name_.c_str());
@@ -168,42 +189,133 @@ void Engine::describe() const {
 			(unsigned long long)stream_->underruns());
 }
 
-void Engine::make_block(
-	int64_t pos, uint32_t frames, std::vector<NoteEvent>* notes) {
+// Input
 
-	const double sr = opts_.setup.sample_rate;
-	const int64_t second = int64_t(sr);
+void Engine::queue(InputCommand c) {
+	std::lock_guard<std::mutex> lock(input_mutex_);
+	pending_.push_back(std::move(c));
+}
 
-	for (uint32_t i = 0; i < frames; i++) {
-		const int64_t t = pos + i;
-		float v = 0.f;
+void Engine::play(Target t, std::shared_ptr<const Clip> clip) {
+	if (clip) rv_host_log("%s: %s", kTargetNames[t], clip->name.c_str());
+	else
+		rv_host_log("%s: stopped", kTargetNames[t]);
 
-		switch (opts_.signal) {
-		case Signal::SILENCE: break;
-		case Signal::IMPULSE: v = (t % second == 0) ? 1.f : 0.f; break;
-		case Signal::SINE:
-			// 440 Hz; the phase is wrapped so it stays precise in long runs
-			v = 0.25f * float(std::sin(
-							TWO_PI * std::fmod(440.0 * double(t) / sr, 1.0)));
+	std::lock_guard<std::mutex> lock(input_mutex_);
+	last_target_ = clip ? t : (last_target_ == t ? -1 : last_target_);
+	pending_.push_back({ InputCommand::PLAY, t, std::move(clip), 1 });
+}
+
+void Engine::loop(int64_t n) {
+	std::lock_guard<std::mutex> lock(input_mutex_);
+	if (last_target_ < 0) {
+		rv_host_log("nothing to loop: play a 'signal' or a 'note' first");
+		return;
+	}
+	if (n > 0)
+		rv_host_log("%s: %lld times", kTargetNames[last_target_], (long long)n);
+	else
+		rv_host_log("%s: looping until 'endloop'", kTargetNames[last_target_]);
+	pending_.push_back(
+		{ InputCommand::LOOP, Target(last_target_), nullptr, n });
+}
+
+void Engine::end_loop() {
+	rv_host_log("loops end after their current pass");
+	queue({ InputCommand::END_LOOP, MAIN, nullptr, 0 });
+}
+
+void Engine::apply_input_commands() {
+	// Never waits on a command thread: what's queued now waits a block
+	std::unique_lock<std::mutex> lock(input_mutex_, std::try_to_lock);
+	if (!lock.owns_lock()) return;
+
+	for (InputCommand& c : pending_) {
+		Player& p = players_[c.target];
+		switch (c.kind) {
+		case InputCommand::PLAY:
+			p.clip = std::move(c.clip);
+			p.playing = p.clip != nullptr;
+			p.pos = 0;
+			p.pass = p.passes = 1;
 			break;
 
-		case Signal::NOISE:
-			noise_ ^= noise_ << 13, noise_ ^= noise_ >> 17,
-				noise_ ^= noise_ << 5;
-			v = 0.25f * (float(noise_) / 4294967296.f * 2.f - 1.f);
+		case InputCommand::LOOP:
+			if (!p.clip) break;
+			p.passes = c.n > 0 ? c.n : 0;
+			if (!p.playing) { // start over
+				p.playing = true;
+				p.pos = 0;
+				p.pass = 1;
+			}
+			break;
+
+		case InputCommand::END_LOOP:
+			for (Player& q : players_)
+				q.passes = q.pass;
 			break;
 		}
+	}
+	pending_.clear();
+}
 
-		input_[i] = v;
+void Engine::render(Player& p, float* l, float* r, uint32_t frames,
+	std::vector<NoteEvent>* notes) {
+	uint32_t i = 0;
+	while (i < frames && p.playing) {
+		const Clip& c = *p.clip;
+		const uint32_t n = std::min(frames - i, c.frames - p.pos);
+
+		if (c.is_note()) {
+			if (p.pos == 0) {
+				notes->push_back({ i, c.key, c.velocity, true });
+				p.sounding = true;
+			}
+			if (c.note_off >= p.pos && c.note_off < p.pos + n) {
+				notes->push_back(
+					{ i + (c.note_off - p.pos), c.key, 0.f, false });
+				p.sounding = false;
+			}
+		} else {
+			std::copy_n(c.left.data() + p.pos, n, l + i);
+			std::copy_n(c.right.data() + p.pos, n, r + i);
+		}
+
+		i += n;
+		p.pos += n;
+		if (p.pos == c.frames) {
+			p.pos = 0;
+			if (p.passes != 0 && p.pass >= p.passes) p.playing = false;
+			else
+				p.pass++;
+		}
 	}
 
+	if (l) {
+		std::fill(l + i, l + frames, 0.f);
+		std::fill(r + i, r + frames, 0.f);
+	}
+}
+
+void Engine::make_block(uint32_t frames, std::vector<NoteEvent>* notes) {
 	notes->clear();
-	if (!opts_.notes) return;
-	// On at every whole second, off at every half
-	const int64_t half = second / 2;
-	for (int64_t t = (pos + half - 1) / half * half; t < pos + frames;
-		t += half)
-		notes->push_back({ uint32_t(t - pos), 60, 0.8f, (t % second) == 0 });
+
+	// A note replaced or stopped while on is let go first
+	Player& np = players_[NOTE];
+	const int16_t old_key = np.clip ? np.clip->key : -1;
+	apply_input_commands();
+	if (np.sounding && (!np.playing || np.pos == 0)) {
+		notes->push_back({ 0, old_key, 0.f, false });
+		np.sounding = false;
+	}
+
+	render(players_[MAIN], main_l_.data(), main_r_.data(), frames, nullptr);
+	render(players_[SIDE], side_l_.data(), side_r_.data(), frames, nullptr);
+	render(np, nullptr, nullptr, frames, notes);
+
+	if (std::unique_lock<std::mutex> lock(input_mutex_, std::try_to_lock);
+		lock.owns_lock())
+		std::copy(players_, players_ + TARGETS, shown_);
 }
 
 bool Engine::wait_for_room() {
@@ -252,11 +364,11 @@ void Engine::thread_main() {
 		if (stream_ && !wait_for_room()) break;
 
 		if (pos == 0) step("process");
-		make_block(pos, s.block_size, &notes);
+		make_block(s.block_size, &notes);
 		std::fill(out_l_.begin(), out_l_.end(), 0.f);
 		std::fill(out_r_.begin(), out_r_.end(), 0.f);
 		const Block block{ s.block_size, pos, s.sample_rate, opts_.tempo,
-			input_.data(), notes.data(), notes.size(), out_ };
+			main_in_, side_in_, notes.data(), notes.size(), out_ };
 		const float peak = host_.process(block);
 
 		if (stream_ &&

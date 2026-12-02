@@ -66,8 +66,11 @@ struct Block {
 	uint32_t frames;
 	int64_t sample_pos; ///< Of the first frame, since processing started
 	double sample_rate;
-	double tempo;			///< BPM, in 4/4
-	const float* input;		///< @c frames samples of the test signal
+	double tempo; ///< BPM, in 4/4
+	/// The main input and the sidechain: left and right, @c frames samples
+	/// each (see Channels::fill)
+	const float* const* main_in;
+	const float* const* side_in;
 	const NoteEvent* notes; ///< Sorted by offset
 	size_t num_notes;
 	/// Left and right, @c frames samples each, zeroed: the host copies its
@@ -86,8 +89,10 @@ public:
 	void resize(uint32_t channels, uint32_t frames);
 	uint32_t count() const { return uint32_t(ptrs_.size()); }
 	float** ptrs() { return ptrs_.data(); }
-	/// Copies @p src to every channel
-	void fill(const float* src, uint32_t frames);
+	/// Copies @p stereo to channels @p from to @p to (excluded): left, right,
+	/// left, ...
+	void fill(const float* const* stereo, uint32_t frames, uint32_t from = 0,
+		uint32_t to = UINT32_MAX);
 	void clear(uint32_t frames);
 	/// The largest magnitude of the first @p frames of every channel
 	float peak(uint32_t frames) const;

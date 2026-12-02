@@ -18,8 +18,6 @@ struct host_settings_t {
 	int class_index = 0;
 	int sample_rate = 0; ///< 0: the audio device's (else 48000)
 	int block_size = 512;
-	qstring signal = "sine"; ///< sine, impulse, noise or silence
-	bool notes = true;
 	bool paused = false;
 	bool step = false; ///< Wait before each lifecycle phase for Next step
 	bool realtime = true;

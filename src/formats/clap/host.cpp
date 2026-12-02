@@ -77,16 +77,14 @@ struct clap_host_params {
 	void (*rescan)(const clap_host* host, uint32_t flags);
 	void (*clear)(const clap_host* host, uint32_t id, uint32_t flags);
 	void (*request_flush)(const clap_host* host);
-} const g_host_params = {
-	[](const clap_host*, uint32_t flags) {
-		rv_host_log("params.rescan(flags=%x)", flags);
-	},
+} const g_host_params = { [](const clap_host*, uint32_t flags) {
+							 rv_host_log("params.rescan(flags=%x)", flags);
+						 },
 	[](const clap_host*, uint32_t id, uint32_t flags) {
 		rv_host_log("params.clear(#%u, flags=%x)", id, flags);
 	},
 	// The next block takes the changes; inactive, idle() flushes them
-	[](const clap_host*) { g_flush_requested = true; }
-};
+	[](const clap_host*) { g_flush_requested = true; } };
 
 struct clap_host_state {
 	void (*mark_dirty)(const clap_host* host);
@@ -104,8 +102,9 @@ template <class Ext> const Ext* plugin_ext(const char* id) {
 }
 
 // The editor asks the host to resize or show its window
-const clap_host_gui g_host_gui = {
-	[](const clap_host*) { rv_host_log("gui.resize_hints_changed"); },
+const clap_host_gui g_host_gui = { [](const clap_host*) {
+									  rv_host_log("gui.resize_hints_changed");
+								  },
 	[](const clap_host*, uint32_t width, uint32_t height) {
 		rv_host_log("gui.request_resize(%ux%u)", width, height);
 		return host::on_main_thread() &&
@@ -121,8 +120,7 @@ const clap_host_gui g_host_gui = {
 	},
 	[](const clap_host*, bool destroyed) {
 		rv_host_log("gui.closed(was_destroyed=%d)", destroyed);
-	}
-};
+	} };
 
 // Timers and descriptors run from the main loop (gui::pump): registered
 // from the main thread only, and dropped with the plugin
@@ -161,11 +159,10 @@ const clap_host_timer_support g_host_timer = { register_timer,
 #ifdef __linux__
 bool register_fd(const clap_host*, int fd, uint32_t flags) {
 	auto* f = plugin_ext<clap_plugin_posix_fd_support>(kPOSIX_FD_SUPPORTExt);
-	const bool ok = f != nullptr && f->on_fd != nullptr &&
-					host::on_main_thread() &&
-					host::gui::watch_fd(fd, flags, [f](int fd, uint32_t fl) {
-						f->on_fd(g_plugin, fd, fl);
-					});
+	const bool ok =
+		f != nullptr && f->on_fd != nullptr && host::on_main_thread() &&
+		host::gui::watch_fd(fd, flags,
+			[f](int fd, uint32_t fl) { f->on_fd(g_plugin, fd, fl); });
 	if (ok) g_fds.push_back(fd);
 	rv_host_log("posix_fd_support.register_fd(%d, %x)%s", fd, flags,
 		ok ? "" : ": refused");
@@ -224,8 +221,8 @@ void host_request_process(const clap_host*) { rv_host_log("request_process"); }
 void host_request_callback(const clap_host*) { g_callback_requested = true; }
 
 // name, vendor and version are set from host::identity() at load
-clap_host_t g_host = { { 1, 2, 0 }, nullptr, "reverb-minihost", "REverb",
-	"", "0.1", host_get_extension, host_request_restart, host_request_process,
+clap_host_t g_host = { { 1, 2, 0 }, nullptr, "reverb-minihost", "REverb", "",
+	"0.1", host_get_extension, host_request_restart, host_request_process,
 	host_request_callback };
 
 class ClapHost final : public host::PluginHost {
@@ -307,8 +304,7 @@ public:
 		state_ = (const clap_plugin_state*)plugin_->get_extension(
 			plugin_, kSTATEExt);
 
-		gui_ = (const clap_plugin_gui*)plugin_->get_extension(
-			plugin_, kGUIExt);
+		gui_ = (const clap_plugin_gui*)plugin_->get_extension(plugin_, kGUIExt);
 
 		rv_host_log("params: %s, state: %s, gui: %s", params_ ? "yes" : "no",
 			state_ ? "yes" : "no", gui_ ? "yes" : "no");
@@ -357,8 +353,9 @@ public:
 	}
 
 	float process(const host::Block& b) override {
-		for (host::Channels& ch : ins_)
-			ch.fill(b.input, b.frames);
+		// Port 0 is the main input, the rest sidechains
+		for (size_t i = 0; i < ins_.size(); i++)
+			ins_[i].fill(i == 0 ? b.main_in : b.side_in, b.frames);
 		for (host::Channels& ch : outs_)
 			ch.clear(b.frames);
 
@@ -538,13 +535,12 @@ public:
 	bool open_editor(
 		const host::gui::Parent& parent, int* width, int* height) override {
 		using host::gui::Api;
-		const char* api = parent.api == Api::Win32 ? "win32"
+		const char* api = parent.api == Api::Win32	 ? "win32"
 						  : parent.api == Api::Cocoa ? "cocoa"
 													 : "x11";
 
 		if (!gui_->is_api_supported(plugin_, api, false)) {
-			rv_host_log("gui.is_api_supported(\"%s\", embedded) -> false",
-				api);
+			rv_host_log("gui.is_api_supported(\"%s\", embedded) -> false", api);
 			return false;
 		}
 

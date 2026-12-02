@@ -185,8 +185,9 @@ public:
 	}
 
 	float process(const host::Block& b) override {
-		for (Bus& bus : ins_)
-			bus.ch.fill(b.input, b.frames);
+		// Bus 0 is the main input, the rest sidechains
+		for (size_t i = 0; i < ins_.size(); i++)
+			ins_[i].ch.fill(i == 0 ? b.main_in : b.side_in, b.frames);
 		for (Bus& bus : outs_)
 			bus.ch.clear(b.frames);
 
@@ -500,6 +501,7 @@ private:
 	void release_view() {
 		IPlugView_vtbl* v = view_->__vftable;
 		if (attached_) v->removed(view_);
+
 		v->setFrame(view_, nullptr);
 		v->release(view_);
 		view_ = nullptr;
@@ -526,20 +528,27 @@ private:
 	std::vector<Bus> buses(BusDirection dir, uint32 frames) {
 		IComponent_vtbl* cv = component_->__vftable;
 		const int32 n = cv->getBusCount(component_, kAudio, dir);
+
 		std::vector<Bus> out(size_t(n > 0 ? n : 0));
 		std::vector<AudioBusBuffers>& bufs =
 			dir == kInput ? in_bufs_ : out_bufs_;
+
 		bufs.assign(out.size(), AudioBusBuffers{});
 
 		for (int32 i = 0; i < n; i++) {
 			BusInfo info = {};
 			cv->getBusInfo(component_, kAudio, dir, i, &info);
+
 			const int32 ch = info.channelCount > 0 ? info.channelCount : 0;
 			out[i].ch.resize(uint32(ch), frames);
-			if (i == 0) cv->activateBus(component_, kAudio, dir, 0, 1);
-			rv_host_log("  audio %s bus %d: %d channels%s",
-				dir == kInput ? "input" : "output", i, ch,
-				i == 0 ? " (activated)" : "");
+
+			// Sidechains are ignored unless active
+			const bool on = i == 0 || dir == kInput;
+			if (on) cv->activateBus(component_, kAudio, dir, i, 1);
+			rv_host_log("  audio %s bus %d \"%s\": %d channels, %s%s",
+				dir == kInput ? "input" : "output", i, utf8(info.name).c_str(),
+				ch, info.busType == 0 ? "main" : "aux", // kMain, kAux
+				on ? " (activated)" : "");
 		}
 		// The pointers after every resize, as the vector may move them
 		for (size_t i = 0; i < out.size(); i++)

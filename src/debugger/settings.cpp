@@ -16,12 +16,12 @@ enum : nodeidx_t { // altvals; supstrs share the indices
 	SET_RATE,
 	SET_BLOCK,
 	SET_FLAGS,			 // FLAG_*
-	SET_SIGNAL,			 // supstr
+	SET_SIGNAL,			 // unused
 	SET_EXTRA,			 // supstr
 	SET_REMOTE_MINIHOST, // supstr
 	SET_REMOTE_PLUGIN,	 // supstr
 	SET_REMOTE_PORT,
-	SET_TOKEN, // supstr, made once per database
+	SET_TOKEN,		  // supstr, made once per database
 	SET_STATE,		  // supstr
 	SET_HOST_NAME,	  // supstr
 	SET_HOST_VENDOR,  // supstr
@@ -29,12 +29,12 @@ enum : nodeidx_t { // altvals; supstrs share the indices
 };
 
 enum : nodeidx_t {
-	FLAG_NOTES = 1,
+	FLAG_NOTES = 1, // unused
 	FLAG_PAUSED = 2,
 	FLAG_FAST = 4,
 	FLAG_NO_PROCESS = 8,
 	FLAG_STEP = 16,
-	FLAG_NO_GUI = 32, // set when off: saved before it existed means on
+	FLAG_NO_GUI = 32,	// set when off. Ssaved before it existed means on
 	FLAG_NO_AUDIO = 64, // likewise
 };
 
@@ -50,14 +50,12 @@ host_settings_t load_settings() {
 	s.block_size = int(n.altval(SET_BLOCK));
 	const nodeidx_t f = n.altval(SET_FLAGS);
 
-	s.notes = (f & FLAG_NOTES) != 0;
 	s.paused = (f & FLAG_PAUSED) != 0;
 	s.realtime = (f & FLAG_FAST) == 0;
 	s.process = (f & FLAG_NO_PROCESS) == 0;
 	s.step = (f & FLAG_STEP) != 0;
 	s.gui = (f & FLAG_NO_GUI) == 0;
 	s.audio = (f & FLAG_NO_AUDIO) == 0;
-	n.supstr(&s.signal, SET_SIGNAL);
 	n.supstr(&s.extra, SET_EXTRA);
 	n.supstr(&s.remote_minihost, SET_REMOTE_MINIHOST);
 	n.supstr(&s.remote_plugin, SET_REMOTE_PLUGIN);
@@ -77,11 +75,9 @@ void save_settings(const host_settings_t& s) {
 	n.altset(SET_RATE, nodeidx_t(s.sample_rate));
 	n.altset(SET_BLOCK, nodeidx_t(s.block_size));
 	n.altset(SET_FLAGS,
-		(s.notes ? FLAG_NOTES : 0) | (s.paused ? FLAG_PAUSED : 0) |
-			(s.realtime ? 0 : FLAG_FAST) | (s.process ? 0 : FLAG_NO_PROCESS) |
-			(s.step ? FLAG_STEP : 0) | (s.gui ? 0 : FLAG_NO_GUI) |
-			(s.audio ? 0 : FLAG_NO_AUDIO));
-	n.supset(SET_SIGNAL, s.signal.c_str());
+		(s.paused ? FLAG_PAUSED : 0) | (s.realtime ? 0 : FLAG_FAST) |
+			(s.process ? 0 : FLAG_NO_PROCESS) | (s.step ? FLAG_STEP : 0) |
+			(s.gui ? 0 : FLAG_NO_GUI) | (s.audio ? 0 : FLAG_NO_AUDIO));
 	n.supset(SET_EXTRA, s.extra.c_str());
 	n.supset(SET_REMOTE_MINIHOST, s.remote_minihost.c_str());
 	n.supset(SET_REMOTE_PLUGIN, s.remote_plugin.c_str());

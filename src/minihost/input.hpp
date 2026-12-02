@@ -1,0 +1,53 @@
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+/**
+ * @file input.hpp
+ * @brief What the plugin is fed: clips of audio for its inputs and notes,
+ * made from the `signal` and `note` commands and played by the Engine
+ */
+namespace rv::host {
+
+/**
+ * @brief A basic piece of stereo audio that can be played one or more times, or
+ * a note held for the first half of it
+ */
+struct Clip {
+	std::string name; ///< The spec, with the defaults filled in
+	uint32_t frames = 0;
+
+	// Audio: frames samples each
+	std::vector<float> left, right;
+
+	// A note: on at frame 0, off at note_off
+	int16_t key = -1;
+	float velocity = 0.f;
+	uint32_t note_off = 0;
+
+	bool is_note() const { return key >= 0; }
+};
+
+/**
+ * @brief Renders a basic signal, @p spec :
+ *
+ * `sine[:LEN_MS[:HZ[:DBFS]]]`
+ * `impulse[:LEN_MS[:DBFS]]`
+ * `noise[:LEN_MS[:DBFS]]`
+ * Empty fields take defaults.
+ * @return nullptr with the reason in @p err for a spec it can't use
+ */
+std::shared_ptr<const Clip> make_signal(
+	const std::string& spec, double sample_rate, std::string* err);
+
+/**
+ * @brief A note from `KEY[:LEN_MS[:VELOCITY]]`, KEY being 0..127 or a name
+ * such as C4 (60), F#3 or Bb2
+ * @return nullptr with the reason in @p err for a spec it can't use
+ */
+std::shared_ptr<const Clip> make_note(
+	const std::string& spec, double sample_rate, std::string* err);
+
+} // namespace rv::host

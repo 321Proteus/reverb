@@ -195,7 +195,9 @@ public:
 
 	float process(const host::Block& b) override {
 		update_time(b);
-		in_.fill(b.input, b.frames);
+		// The inputs past the first two are the sidechain
+		in_.fill(b.main_in, b.frames, 0, 2);
+		in_.fill(b.side_in, b.frames, 2);
 		out_.clear(b.frames);
 
 		if (midi_in_ && b.num_notes > 0) {

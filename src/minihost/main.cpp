@@ -67,13 +67,11 @@ static void usage(const char* argv0) {
 		"  --class N    which plugin of a multi-plugin module (default 0)\n"
 		"  --exit       unload once loaded, or once --blocks are run (test)\n"
 		"\n"
-		"Processing (a test signal in, the main output to the default audio\n"
-		"device at -12 dB):\n"
+		"Processing (silent input until 'signal' or 'note', the main output\n"
+		"to the default audio device at -12 dB):\n"
 		"  --rate HZ        sample rate (default: the audio device's, else "
 		"48000)\n"
 		"  --block N        frames per block (default 512)\n"
-		"  --signal S       sine | impulse | noise | silence (default sine)\n"
-		"  --no-notes       no note every second for instruments\n"
 		"  --blocks N       run N blocks, then pause (default: keep playing)\n"
 		"  --paused         activate, but don't run blocks until 'play'\n"
 		"  --fast           don't pace the blocks in real time (no audio)\n"
@@ -109,7 +107,19 @@ static void usage(const char* argv0) {
 		"  'params [part of a name]', 'set <index|#id|name> <0..1>',\n"
 		"  'save FILE' and 'load FILE' (the state blob),\n"
 		"  'gui' and 'gui close' (the plugin's editor),\n"
-		"  'mute', 'unmute' and 'volume [dB]' (the audio output, -90 to 0).\n",
+		"  'mute', 'unmute' and 'volume [dB]' (the audio output, -90 to 0).\n"
+		"\n"
+		"Input, each played once (fields after a colon are optional):\n"
+		"  'signal [main|side] SPEC' on the main input or the sidechain:\n"
+		"      sine[:LEN_MS[:HZ[:DBFS]]]   default sine:1000:440:-12\n"
+		"      impulse[:LEN_MS[:DBFS]]     default impulse:1000:0\n"
+		"      noise[:LEN_MS[:DBFS]]       default noise:1000:-12\n"
+		"      silence                     stops it at once\n"
+		"  'note KEY[:LEN_MS[:VELOCITY]]', KEY 0..127 or C4 (60), F#3, Bb2;\n"
+		"      default C4:1000:0.8, held for half its length; 'note off'\n"
+		"  'loop N' plays the last signal or note N times (0: until\n"
+		"      'endloop'); 'endloop' ends loops after their current pass\n"
+		"  'signal' alone shows what plays (as 'info' does).\n",
 		argv0);
 }
 
@@ -138,6 +148,82 @@ static void audio_command(Engine* e, const std::string& line) {
 		s->set_volume_db(db);
 	}
 	rv_host_log("volume %g dB%s", s->volume_db(), s->muted() ? ", muted" : "");
+}
+
+/** @brief signal, note, loop and endloop */
+static void input_command(Engine* e, const std::string& line) {
+	if (!e) {
+		rv_host_log("not processing: no input to play");
+		return;
+	}
+
+	// The command and arguments split at spaces
+	std::vector<std::string> w;
+	for (size_t i = 0; i < line.size();) {
+		const size_t sp = line.find(' ', i);
+		const size_t end = sp == std::string::npos ? line.size() : sp;
+		if (end > i) w.push_back(line.substr(i, end - i));
+		i = end + 1;
+	}
+
+	std::string err;
+	if (w[0] == "signal") {
+		if (w.size() == 1) {
+			g_info = true;
+			return;
+		}
+
+		Engine::Target t = Engine::MAIN;
+		size_t a = 1;
+
+		if (w[1] == "main" || w[1] == "side") {
+			t = w[1] == "main" ? Engine::MAIN : Engine::SIDE;
+			a = 2;
+		}
+
+		if (w.size() != a + 1) {
+			rv_host_log("usage: signal [main|side] SPEC (see --help)");
+			return;
+		}
+
+		if (w[a] == "silence") {
+			e->play(t, nullptr);
+			return;
+		}
+
+		if (auto c = make_signal(w[a], e->sample_rate(), &err))
+			e->play(t, std::move(c));
+		else
+			rv_host_log("%s", err.c_str());
+
+	} else if (w[0] == "note") {
+		if (w.size() != 2) {
+			rv_host_log("usage: note KEY[:LEN_MS[:VELOCITY]] or note off");
+			return;
+		}
+
+		if (w[1] == "off") {
+			e->play(Engine::NOTE, nullptr);
+			return;
+		}
+
+		if (auto c = make_note(w[1], e->sample_rate(), &err))
+			e->play(Engine::NOTE, std::move(c));
+
+		else
+			rv_host_log("%s", err.c_str());
+
+	} else if (w[0] == "loop") {
+		char* end = nullptr;
+		const long long n =
+			w.size() == 2 ? std::strtoll(w[1].c_str(), &end, 10) : -1;
+		if (n < 0 || *end != 0)
+			rv_host_log("usage: loop N, N times in all (0: until 'endloop')");
+		else
+			e->loop(n);
+
+	} else
+		e->end_loop();
 }
 
 /**
@@ -206,6 +292,12 @@ static void handle_command(const std::string& line) {
 			   line == "volume" || line.rfind("volume ", 0) == 0) {
 		audio_command(e, line);
 
+	} else if (line == "signal" || line.rfind("signal ", 0) == 0 ||
+			   line.rfind("note ", 0) == 0 || line == "note" ||
+			   line.rfind("loop ", 0) == 0 || line == "loop" ||
+			   line == "endloop") {
+		input_command(e, line);
+
 	} else if (line == "gui" || line == "gui open") {
 		post_task([](PluginHost& h) { open_editor_window(h, g_title); });
 
@@ -220,7 +312,7 @@ static void handle_command(const std::string& line) {
 	} else if (!line.empty())
 		rv_host_log("unknown command '%s'; commands: info, next, run, play, "
 					"params, set, save, load, gui, mute, unmute, volume, "
-					"quit%s",
+					"signal, note, loop, endloop, quit%s",
 			line.c_str(), e ? ", pause, blocks N" : "");
 }
 
@@ -286,19 +378,8 @@ int main(int argc, char** argv) {
 		} else if (a == "--block" && i + 1 < argc)
 			eng.setup.block_size = uint32_t(std::atoi(argv[++i]));
 
-		else if (a == "--signal" && i + 1 < argc) {
-			auto sig = parse_signal(argv[++i]);
-			if (!sig) {
-				std::fprintf(stderr, "unknown signal\n");
-				return 2;
-			}
-			eng.signal = *sig;
-
-		} else if (a == "--blocks" && i + 1 < argc)
+		else if (a == "--blocks" && i + 1 < argc)
 			blocks = std::atoll(argv[++i]);
-
-		else if (a == "--no-notes")
-			eng.notes = false;
 
 		else if (a == "--paused")
 			paused = true;

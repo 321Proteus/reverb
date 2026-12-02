@@ -76,7 +76,8 @@ struct typed_ah_t : public command_ah_t {
 		qstring cmd = last;
 		if (!ask_str(&cmd, HIST_CMD,
 				"Minihost command (info, play, pause, blocks N, gui, mute, "
-				"volume dB, quit)"))
+				"volume dB, signal [side] sine:1000:440:-12, note C4, loop N, "
+				"endloop, quit)"))
 			return 0;
 		cmd.trim2();
 		if (cmd.empty()) return 0;
@@ -86,8 +87,6 @@ struct typed_ah_t : public command_ah_t {
 		return 0;
 	}
 };
-
-const char* const kSignals[] = { "sine", "impulse", "noise", "silence" };
 
 // The settings form; true if they were changed
 bool edit_settings() {
@@ -105,16 +104,9 @@ bool edit_settings() {
 		if (int(hostable[i]) == s.format) format_sel = int(i);
 	}
 
-	qstrvec_t signals;
-	int signal_sel = 0;
-	for (int i = 0; i < int(qnumber(kSignals)); i++) {
-		signals.push_back(kSignals[i]);
-		if (s.signal == kSignals[i]) signal_sel = i;
-	}
-
 	sval_t cls = s.class_index, rate = s.sample_rate, block = s.block_size;
-	ushort checks = (s.notes ? 1 : 0) | (s.paused ? 2 : 0) | (s.step ? 16 : 0) |
-					(s.realtime ? 4 : 0) | (s.process ? 8 : 0);
+	ushort checks = (s.paused ? 1 : 0) | (s.realtime ? 2 : 0) |
+					(s.process ? 4 : 0) | (s.step ? 8 : 0);
 	ushort output = (s.gui ? 1 : 0) | (s.audio ? 2 : 0);
 	qstring extra = s.extra, state = s.state_file;
 	qstring hname = s.host_name, hvendor = s.host_vendor,
@@ -135,11 +127,9 @@ bool edit_settings() {
 		"<#0 for the audio device's rate (48000 without a device)#"
 		"Sample ~r~ate (Hz)    :D:8:12::>\n"
 		"<~B~lock size (frames) :D:8:12::>\n"
-		"<Input ~s~ignal        :b:0:12::>\n"
 		"\n"
-		"<#A note every second, for instruments#Engine#How the blocks are run#"
-		"Send ~n~otes:C>\n"
-		"<#Activated, but no blocks run until Play#Start ~p~aused:C>\n"
+		"<#Activated, but no blocks run until Play#Engine#How the blocks are "
+		"run#Start ~p~aused:C>\n"
 		"<#Blocks paced like an audio device would#Real ~t~ime:C>\n"
 		"<#When off, the plugin is only created#Pr~o~cess audio:C>\n"
 		"<#Wait before each lifecycle phase for Next step#Step throug~h~ "
@@ -177,10 +167,9 @@ bool edit_settings() {
 
 	for (;;) {
 
-		if (ask_form(form, &formats, &format_sel, &cls, &rate, &block, &signals,
-				&signal_sel, &checks, &output, &state, &extra, &hname, &hvendor,
-				&hversion, &rminihost,
-				&rplugin, &rport) != 1)
+		if (ask_form(form, &formats, &format_sel, &cls, &rate, &block, &checks,
+				&output, &state, &extra, &hname, &hvendor, &hversion,
+				&rminihost, &rplugin, &rport) != 1)
 			return false;
 
 		if (cls < 0 || (rate != 0 && (rate < 1000 || rate > 768000)) ||
@@ -198,12 +187,10 @@ bool edit_settings() {
 	s.class_index = int(cls);
 	s.sample_rate = int(rate);
 	s.block_size = int(block);
-	s.signal = kSignals[signal_sel];
-	s.notes = (checks & 1) != 0;
-	s.paused = (checks & 2) != 0;
-	s.realtime = (checks & 4) != 0;
-	s.process = (checks & 8) != 0;
-	s.step = (checks & 16) != 0;
+	s.paused = (checks & 1) != 0;
+	s.realtime = (checks & 2) != 0;
+	s.process = (checks & 4) != 0;
+	s.step = (checks & 8) != 0;
 	s.gui = (output & 1) != 0;
 	s.audio = (output & 2) != 0;
 	s.extra = extra;
