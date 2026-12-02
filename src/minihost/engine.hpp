@@ -1,7 +1,7 @@
 #pragma once
 #include "audio/audio.hpp"
 #include "host.hpp"
-#include "input.hpp"
+#include "audio/clip.hpp"
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -10,7 +10,7 @@
 /**
  * @file engine.hpp
  * @brief Drives a PluginHost's processing from an audio thread: clips of
- * audio and notes in (input.hpp), the main output out to the audio device
+ * audio and notes in (audio/clip.hpp), the main output out to the audio device
  * (see audio/audio.hpp)
  */
 namespace rv::host {
@@ -67,7 +67,7 @@ public:
 	 * @brief Plays @p clip once on @p t from the next block, replacing what
 	 * plays there; null stops @p t. Logs it.
 	 */
-	void play(Target t, std::shared_ptr<const Clip> clip);
+	void play(Target t, std::shared_ptr<const audio::Clip> clip);
 	/**
 	 * @brief Plays the clip of the last play() @p n times in all (0 means
 	 * indefinitely), starting it over when it's done. Cancelled by end_loop()
@@ -79,7 +79,7 @@ public:
 private:
 	/// A clip being played on a target: the audio thread's own
 	struct Player {
-		std::shared_ptr<const Clip> clip;
+		std::shared_ptr<const audio::Clip> clip;
 		bool playing = false;
 		uint32_t pos = 0;	   ///< In the clip
 		int64_t pass = 1;	   ///< Which time through
@@ -91,7 +91,7 @@ private:
 	struct InputCommand {
 		enum Kind { PLAY, LOOP, END_LOOP } kind;
 		Target target;
-		std::shared_ptr<const Clip> clip;
+		std::shared_ptr<const audio::Clip> clip;
 		int64_t n;
 	};
 

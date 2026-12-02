@@ -1,5 +1,7 @@
 target_sources(reverb-minihost PRIVATE
     audio.hpp
+    clip.cpp
+    clip.hpp
     clock.cpp
     stream.cpp
 )

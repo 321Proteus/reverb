@@ -196,7 +196,7 @@ void Engine::queue(InputCommand c) {
 	pending_.push_back(std::move(c));
 }
 
-void Engine::play(Target t, std::shared_ptr<const Clip> clip) {
+void Engine::play(Target t, std::shared_ptr<const audio::Clip> clip) {
 	if (clip) rv_host_log("%s: %s", kTargetNames[t], clip->name.c_str());
 	else
 		rv_host_log("%s: stopped", kTargetNames[t]);
@@ -263,7 +263,7 @@ void Engine::render(Player& p, float* l, float* r, uint32_t frames,
 	std::vector<NoteEvent>* notes) {
 	uint32_t i = 0;
 	while (i < frames && p.playing) {
-		const Clip& c = *p.clip;
+		const audio::Clip& c = *p.clip;
 		const uint32_t n = std::min(frames - i, c.frames - p.pos);
 
 		if (c.is_note()) {

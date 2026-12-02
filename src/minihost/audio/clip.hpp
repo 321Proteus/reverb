@@ -5,11 +5,11 @@
 #include <vector>
 
 /**
- * @file input.hpp
+ * @file clip.hpp
  * @brief What the plugin is fed: clips of audio for its inputs and notes,
  * made from the `signal` and `note` commands and played by the Engine
  */
-namespace rv::host {
+namespace rv::host::audio {
 
 /**
  * @brief A basic piece of stereo audio that can be played one or more times, or
@@ -50,4 +50,13 @@ std::shared_ptr<const Clip> make_signal(
 std::shared_ptr<const Clip> make_note(
 	const std::string& spec, double sample_rate, std::string* err);
 
-} // namespace rv::host
+/**
+ * @brief A WAV file as a clip: 8 to 32-bit PCM or 32/64-bit float, mono (to
+ * both sides) or more (the first two channels), up to 600 s. Its sample rate
+ * isn't converted. Logs what it read (wav.cpp).
+ * @return nullptr with the reason in @p err for a file it can't use
+ */
+std::shared_ptr<const Clip> load_wav(
+	const std::string& path, double sample_rate, std::string* err);
+
+} // namespace rv::host::audio

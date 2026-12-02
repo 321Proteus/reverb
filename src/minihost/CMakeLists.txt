@@ -4,8 +4,6 @@ add_executable(reverb-minihost
     engine.hpp
     host.cpp
     host.hpp
-    input.cpp
-    input.hpp
     params.cpp
     params.hpp
     platform.cpp

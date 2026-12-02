@@ -1,11 +1,11 @@
-#include "input.hpp"
+#include "clip.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
-namespace rv::host {
+namespace rv::host::audio {
 
 namespace {
 
@@ -155,4 +155,4 @@ std::shared_ptr<const Clip> make_note(
 	return c;
 }
 
-} // namespace rv::host
+} // namespace rv::host::audio
