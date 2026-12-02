@@ -38,20 +38,21 @@ bool sse_store(cexpr_t* e, cexpr_t*& ptr, cexpr_t*& value, int& size) {
 
 /** @brief Bytes read by a load intrinsic named @p n, or 0 */
 static int load_size(const char* n) {
-	for (const char* w : { "_mm256_load_ps", "_mm256_loadu_ps", "_mm256_load_pd",
-			 "_mm256_loadu_pd", "_mm256_load_si256", "_mm256_loadu_si256" })
+	for (const char* w :
+		{ "_mm256_load_ps", "_mm256_loadu_ps", "_mm256_load_pd",
+			"_mm256_loadu_pd", "_mm256_load_si256", "_mm256_loadu_si256" })
 		if (strcmp(n, w) == 0) return 32;
 
-	for (const char* w : { "_mm_load_ps", "_mm_loadu_ps", "_mm_load_pd",
-			 "_mm_loadu_pd", "_mm_load_si128", "_mm_loadu_si128",
-			 "_mm_lddqu_si128" })
+	for (const char* w :
+		{ "_mm_load_ps", "_mm_loadu_ps", "_mm_load_pd", "_mm_loadu_pd",
+			"_mm_load_si128", "_mm_loadu_si128", "_mm_lddqu_si128" })
 		if (strcmp(n, w) == 0) return 16;
 
 	for (const char* w : { "_mm_load_sd", "_mm_load1_pd", "_mm_loadl_epi64" })
 		if (strcmp(n, w) == 0) return 8;
 
 	return strcmp(n, "_mm_load_ss") == 0 || strcmp(n, "_mm_load1_ps") == 0 ? 4
-																			: 0;
+																		   : 0;
 }
 
 bool sse_load(cexpr_t* e, cexpr_t*& ptr, int& size) {

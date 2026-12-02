@@ -162,8 +162,8 @@ private:
 	 * struct embedded in themselves whose field points back to them, and
 	 * their subclasses
 	 */
-	bool from_field(ea_t func, const vcall_t& vc, size_t idx, std::vector<vtarget_t>& out,
-		qstring* how) const;
+	bool from_field(ea_t func, const vcall_t& vc, size_t idx,
+		std::vector<vtarget_t>& out, qstring* how) const;
 
 	/** @brief Candidates from the declared class of the object */
 	bool from_declared(const vcall_t& vc, size_t idx,
