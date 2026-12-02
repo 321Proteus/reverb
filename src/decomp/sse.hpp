@@ -14,6 +14,12 @@
 bool sse_store(cexpr_t* e, cexpr_t*& ptr, cexpr_t*& value, int& size);
 
 /**
+ * @brief Matches a load intrinsic, `_mm_loadu_ps(ptr)`, reading @p size bytes
+ * at @p ptr
+ */
+bool sse_load(cexpr_t* e, cexpr_t*& ptr, int& size);
+
+/**
  * @brief Matches `_mm_unpacklo_epi64(lo, hi)`: two 8-byte values packed into
  * one register
  */

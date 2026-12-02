@@ -4,6 +4,7 @@
  */
 #include "label.hpp"
 #include "core/log.hpp"
+#include "db/names.hpp"
 #include "db/read.hpp"
 #include "db/segments.hpp"
 #include "db/types.hpp"
@@ -94,7 +95,8 @@ void label_fn(ea_t fn, const udm_t& m, const char* prefix, ea_t owner,
 	}
 
 	apply_tinfo(fn, m.type.get_pointed_object(), TINFO_DEFINITE);
-	if (!r.keep_name && !set_name(fn, name.c_str(), SN_NOWARN | SN_FORCE)) {
+	if (r.keep_name) note_kept_role(fn, name.c_str());
+	else if (!set_name(fn, name.c_str(), SN_NOWARN | SN_FORCE)) {
 		name.replace("::", "__");
 		set_name(fn, name.c_str(), SN_NOWARN | SN_FORCE);
 	}

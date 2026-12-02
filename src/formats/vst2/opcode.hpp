@@ -59,6 +59,8 @@ struct dispatcher_info_t {
 	ea_t switch_func = BADADDR; /**< First function with a real opcode switch */
 	ea_t vtable = BADADDR; /**< Plugin object vtable used for virtual calls */
 	qstring class_name;	   /**< From RTTI, if present */
+	qstring sdk_base;	   /**< `AudioEffectX` or `AudioEffect` when the
+							  class derives from the VST2 SDK's C++ classes */
 	std::set<uint32> handled; /**< Opcodes with a dedicated case */
 	std::map<uint32, qstring>
 		strings; /**< `effGetEffectName` etc. -> literal */

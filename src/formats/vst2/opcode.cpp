@@ -87,12 +87,49 @@ struct harvest_t {
 		literal_collector_t lc;
 		lc.apply_to(root, nullptr);
 
+		/*
+			The tracker saw the whole function, and GCC's speculative
+			devirtualization reuses one method local across cases:
+				v19 = *(*a1 + 744); if (v19 != Base::getEffectName) ...
+			Re-reading this body's assignments gives each case its own. The
+			methods loaded here count as called even when the call is behind
+			a goto shared by several cases.
+		*/
+		obj_tracker_t local = obj;
+		std::vector<ea_t> loaded;
+		struct method_loads_t : public ctree_visitor_t {
+			obj_tracker_t& o;
+			std::vector<ea_t>& out;
+
+			method_loads_t(obj_tracker_t& t, std::vector<ea_t>& v)
+				: ctree_visitor_t(CV_FAST), o(t), out(v) {}
+
+			int idaapi visit_expr(cexpr_t* e) override {
+				if (e->op != cot_asg) return 0;
+
+				o.absorb(e);
+				cexpr_t* l = strip_casts(e->x);
+
+				if (l->op == cot_var && o.fnvars.count(l->v.idx) != 0) {
+					const ea_t t = o.vcall_target(l);
+
+					if (t != BADADDR &&
+						std::find(out.begin(), out.end(), t) == out.end())
+						out.push_back(t);
+				}
+
+				return 0;
+			}
+		} ml(local, loaded);
+
+		ml.apply_to(root, nullptr);
+
 		for (const qstring& s : lc.strs)
 			add_str(s);
 
 		if (want_const && rets.empty()) {
 			if (!lc.rets.empty()) rets = lc.rets;
-			else if (lc.calls.empty())
+			else if (lc.calls.empty() && loaded.empty())
 				rets = lc.asgs; // result = 2400; break;
 		}
 
@@ -116,7 +153,7 @@ struct harvest_t {
 			if (fn->op == cot_obj && is_code_addr(fn->obj_ea))
 				t = resolve_thunk(fn->obj_ea);
 			else
-				t = obj.vcall_target(fn);
+				t = local.vcall_target(fn);
 			if (t == BADADDR) continue;
 
 			const int ppos = arg_pos(call, ptrs);
@@ -138,6 +175,20 @@ struct harvest_t {
 			if (ppos >= 0 && ppos < nargs) sptrs.insert(sub->argidx[ppos]);
 
 			gather(&sub->body, &*sub, sobj, sptrs, depth + 1);
+		}
+
+		// Methods only loaded here, called behind a goto
+		for (const ea_t t : loaded) {
+			if (!need_more()) return;
+			if (!seen.insert(t).second) continue;
+
+			cfuncptr_t sub = decompile_at(t);
+			if (sub == nullptr || sub->argidx.empty()) continue;
+
+			obj_tracker_t sobj;
+			sobj.objvars.insert(sub->argidx[0]);
+			sobj.vtable = obj.vtable;
+			gather(&sub->body, &*sub, sobj, {}, depth + 1);
 		}
 	}
 };
@@ -272,12 +323,30 @@ ea_t find_plugin_vtable(ea_t entry_ea) {
 	return find_vtable_from(entry_ea, 0, 0);
 }
 
+/**
+ * @brief The VST2 SDK class the class of @p vtable derives from, by its RTTI
+ * bases: `AudioEffectX` (2.x), else `AudioEffect` (1.0), or empty
+ */
+static qstring sdk_base(ea_t vtable) {
+	rtti::class_info ci;
+	if (vtable == BADADDR || !rtti::parse_rtti(vtable, &ci)) return {};
+
+	bool effect = false;
+	for (const rtti::base_info& b : ci.bases) {
+		const qstring n = rtti::short_name(b.name);
+		if (n == "AudioEffectX") return n;
+		effect |= n == "AudioEffect";
+	}
+	return effect ? qstring("AudioEffect") : qstring();
+}
+
 bool analyze_dispatcher(
 	ea_t dispatcher_ea, ea_t vtable, int64 object_off, dispatcher_info_t& out) {
 	out = {};
 	out.dispatcher = dispatcher_ea;
 	out.vtable = vtable;
 	if (vtable != BADADDR) out.class_name = rtti::class_name(vtable);
+	out.sdk_base = sdk_base(vtable);
 
 	/*
 	dispatcher(effect, opcode, index, value, ptr, opt), object = effect->object
@@ -317,6 +386,8 @@ static void prepare_report(const std::vector<dispatcher_info_t>& infos) {
 				info.class_name.empty() ? "?" : info.class_name.c_str(),
 				info.vtable);
 			report::row("plugin object", o, info.vtable);
+			if (!info.sdk_base.empty())
+				report::row("SDK class", info.sdk_base + " (VST2 SDK)");
 		}
 
 		for (const auto& [op, s] : info.strings)

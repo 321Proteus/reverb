@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <mutex>
 #include <thread>
+#include "core/util.hpp"
 
 static std::FILE* g_log_file = nullptr;
 static rv::net::sock_t g_channel = rv::net::BADSOCK;
@@ -254,15 +255,6 @@ bool set_log_file(const char* path) {
 
 	g_log_file = std::fopen(path, "w");
 	return g_log_file != nullptr;
-}
-
-/**
- * @brief Create a lowercase version of the input string
- */
-static std::string lower(std::string s) {
-	std::transform(s.begin(), s.end(), s.begin(),
-		[](unsigned char c) { return (char)std::tolower(c); });
-	return s;
 }
 
 std::optional<Interface> parse_interface(const std::string& name) {

@@ -37,10 +37,21 @@ void addr_row(const qstring& key, ea_t ea) {
 		return;
 	}
 
+	g_entries.push_back({ ADDR, key, addr_value(ea), ea });
+}
+
+qstring addr_value(ea_t ea) {
 	qstring n, v;
-	get_ea_name(&n, ea);
+	get_ea_name(&n, ea, GN_VISIBLE | GN_DEMANGLED | GN_SHORT);
 	v.sprnt("%s (%a)", n.empty() ? "?" : n.c_str(), ea);
-	row(key, v, ea);
+	return v;
+}
+
+bool has_addr(ea_t ea) {
+	for (const report_entry_t& e : g_entries)
+		if (e.kind == ADDR && e.ea == ea) return true;
+
+	return false;
 }
 
 void slot_row(const qstring& key, ea_t ea, const qstring& role) {

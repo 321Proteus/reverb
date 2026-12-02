@@ -4,6 +4,7 @@
  */
 #include "reconstruct.hpp"
 #include "apply.hpp"
+#include "ctors.hpp"
 #include "core/log.hpp"
 #include "model.hpp"
 #include <utility>
@@ -18,9 +19,10 @@ void pin(ea_t vt, const char* vtbl_type) {
 	g_pinned.emplace_back(vt, vtbl_type);
 }
 
-void reconstruct() {
+void reconstruct(const rtti::class_hierarchy& classes, ctor_index_t* ctors,
+	object_index_t* objects) {
 	model m;
-	if (m.add_rtti_vtables() > 0)
+	if (m.add_rtti_vtables(&classes) > 0)
 		rv_log("%u RTTI vtables", unsigned(m.vtables.size()));
 
 	for (const auto& [vt, type] : g_pinned) {
@@ -35,6 +37,8 @@ void reconstruct() {
 	m.collect();
 	const label_stats st = apply(m);
 	rv_log("Vtable labels: %s", format_stats(st).c_str());
+
+	label_ctors(classes, ctors, objects);
 }
 
 } // namespace rv::vtbl

@@ -12,6 +12,9 @@
 # TILGEN_IDA    (/opt/ida-pro),
 # TILGEN_SDKS   (~/Source/rv_sdks),
 # TILGEN_XWIN   (~/xwin/splat),
+# TILGEN_MACSDK (xcrun --show-sdk-path; apple ABIs, docker mode: a macOS SDK
+#                for the headers. The dummy databases are made by a Mac
+#                host run first: build/dummy/ is shared with the container),
 # TILGEN_CXX    (host mode, g++-12),
 # TILGEN_IMAGE  (reverb-tilgen),
 # TILGEN_VENV   (host mode, <repo>/venv).
@@ -22,9 +25,10 @@ REPO="$(cd "$HERE/../.." && pwd)"
 IDA="${TILGEN_IDA:-/opt/ida-pro}"
 SDKS="${TILGEN_SDKS:-$HOME/Source/rv_sdks}"
 XWIN="${TILGEN_XWIN:-$HOME/xwin/splat}"
+MACSDK="${TILGEN_MACSDK:-}"     # apple ABIs; default: xcrun --show-sdk-path
 IMAGE="${TILGEN_IMAGE:-reverb-tilgen}"
 
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 # The --abi of the arguments (tilgen's default: msvc64)
 abi_of() {
@@ -48,7 +52,7 @@ host() {
     cd "$REPO/tools"
 
     case "$(abi_of "$@")" in
-    msvc*)
+    msvc*|apple*)
         exec python -m tilgen --sdks "$SDKS" --xwin "$XWIN" "$@" ;;
     esac
 
@@ -110,13 +114,20 @@ docker_run() {
     if ! docker info -f '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless; then
         opts+=(--user "$(id -u):$(id -g)")
     fi
+    local mounts=() extra=()
+    [ -d "$XWIN" ] && mounts+=(-v "$XWIN:/xwin:ro") && extra+=(--xwin /xwin)
+    case "$(abi_of "$@")" in
+    apple*|macho*)
+        MACSDK="${MACSDK:-$(xcrun --show-sdk-path)}"
+        mounts+=(-v "$MACSDK:/macsdk:ro") && extra+=(--macsdk /macsdk) ;;
+    esac
     exec docker run "${opts[@]}" \
         -e HOME="/work/$BUILD_STATE/home" \
         -v "$IDA:/opt/ida-pro:ro" \
         -v "$REPO:/work" \
         -v "$SDKS:/sdks:ro" \
-        -v "$XWIN:/xwin:ro" \
-        "$IMAGE" /work/tools/tilgen/run.sh _inside --sdks /sdks --xwin /xwin "$@"
+        ${mounts[@]+"${mounts[@]}"} \
+        "$IMAGE" /work/tools/tilgen/run.sh _inside --sdks /sdks ${extra[@]+"${extra[@]}"} "$@"
 }
 
 # In the container

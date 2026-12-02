@@ -8,20 +8,37 @@
 #include "db/type_name.hpp"
 #include <diskio.hpp>
 #include <dirtree.hpp>
+#include <filesystem>
 #include <ida.hpp>
+#include <kernwin.hpp>
 #include <loader.hpp>
+#include <registry.hpp>
 #include <set>
 #include <string>
 #include <typeinf.hpp>
 #include <vector>
+#include "core/util.hpp"
 
 namespace rv::til {
 
 /** @brief The ABI the type libraries are built for, nullptr if there are none
  */
 static const char* get_til_abi() {
-	if (inf_get_filetype() != f_PE) return nullptr;
-	return inf_is_64bit() ? "msvc64" : "msvc32";
+	const bool is64 = inf_is_64bit();
+
+	std::string procname = lower(inf_get_procname().c_str());
+
+	// The tils live in the dir of their processor module (til/pc, til/arm)
+	if (procname == "arm")
+		return is64 && inf_get_filetype() == f_MACHO ? "applearm64" : nullptr;
+	if (procname != "metapc") return nullptr;
+
+	switch (inf_get_filetype()) {
+	case f_PE:	  return is64 ? "msvc64" : "msvc32";
+	case f_ELF:	  return is64 ? "itanium64" : "itanium32";
+	case f_MACHO: return is64 ? "apple64" : "apple32";
+	default:	  return nullptr;
+	}
 }
 
 /** @brief Collects the til files matching a request while IDA walks a directory
@@ -62,6 +79,7 @@ static std::vector<TilEntry> search_tils(
 	user_dir += "/til";
 	dirs.add(user_dir);
 	dirs.add(user_dir + "/pc");
+	dirs.add(user_dir + "/arm");
 
 	scanner_t sc;
 	sc.name = req.name;
@@ -81,6 +99,109 @@ static std::vector<TilEntry> search_tils(
 	}
 
 	return std::move(sc.found);
+}
+
+/**
+ * @brief Whether the til at @p path is stored without IDA's zlib
+ * (`TIL_ZIP`, a u32 after the 4-byte format of the 6-byte `IDATIL` signature)
+ *
+ * The libraries ship uncompressed so that their archive compresses across
+ * versions; on disk that is several times larger than IDA's own form.
+ */
+static bool is_raw_til(const char* path) {
+	FILE* f = qfopen(path, "rb");
+	if (f == nullptr) return false;
+
+	uchar h[14];
+	const bool ok = qfread(f, h, sizeof h) == sizeof h;
+	qfclose(f);
+
+	if (!ok || memcmp(h, "IDATIL", 6) != 0) return false;
+
+	const uint32 flags =
+		h[10] | (h[11] << 8) | (h[12] << 16) | (uint32(h[13]) << 24);
+	return (flags & TIL_ZIP) == 0;
+}
+
+/**
+ * @brief Rewrites the til at @p path with IDA's zlib in place
+ *
+ * Stored beside it under a temporary name first and moved over the original
+ * only when it is smaller and marked compressed, so a failure leaves the
+ * original alone.
+ */
+static bool compress_til(const char* path) {
+	namespace fs = std::filesystem;
+	const fs::path file = fs::u8path(path);
+	const std::string dir = file.parent_path().u8string();
+	const std::string base = file.filename().u8string();
+	const std::string tmp_name =
+		"~rvz" + std::to_string(get_nsec_stamp() & 0xFFFFFF) + "_" + base;
+
+	const fs::path tmp = file.parent_path() / tmp_name;
+
+	qstring err;
+	til_t* t = load_til(base.c_str(), &err, dir.c_str());
+	if (t == nullptr) {
+		rv_log("compress %s: cannot load: %s", path, err.c_str());
+		return false;
+	}
+
+	t->flags |= TIL_ZIP;
+	compact_til(t);
+	// The full path as the name: with a `tildir` store_til may write to the
+	// current directory instead, and an absolute name overrides it
+	const bool stored = store_til(t, nullptr, tmp.u8string().c_str());
+	free_til(t);
+
+	std::error_code ec;
+	const auto before = fs::file_size(file, ec);
+	const auto after = stored ? fs::file_size(tmp, ec) : 0;
+
+	if (!stored || ec || after == 0 || after >= before ||
+		is_raw_til(tmp.u8string().c_str())) {
+		rv_log("compress %s: failed, left as is", path);
+		fs::remove(tmp, ec);
+		return false;
+	}
+
+	fs::rename(tmp, file, ec); // replaces the original
+	if (ec) {
+		rv_log(
+			"compress %s: cannot replace it: %s", path, ec.message().c_str());
+		fs::remove(tmp, ec);
+		return false;
+	}
+
+	rv_log("compressed %s: %u KB -> %u KB", base.c_str(),
+		unsigned(before / 1024), unsigned(after / 1024));
+	return true;
+}
+
+/**
+ * @brief Compresses @p file, which is about to be added, when it is stored raw
+ * and the user agrees. The choice to compress libraries is kept in the IDA
+ * registry: -1 not asked yet, 0 no, 1 yes
+ */
+static void maybe_compress(const char* file) {
+	if (!is_raw_til(file)) return;
+
+	int choice = reg_read_int("compress_tils", -1, "REverb");
+	if (choice < 0) {
+		if (batch) return; // unattended: nobody to ask
+
+		choice = ask_yn(ASKBTN_YES,
+			"HIDECANCEL\nREverb's type libraries are stored uncompressed "
+			"(about 2 GB if you extracted all of them).\n\n"
+			"Compress each one in place the first time it is used? Its "
+			"contents do not change, it only gets about 8 times smaller.\n\n"
+			"The answer is remembered.");
+		if (choice < 0) return;
+
+		reg_write_int("compress_tils", choice, "REverb");
+	}
+
+	if (choice == 1) compress_til(file);
 }
 
 size_t group_local_types(uint32 first, uint32 last, const char* folder) {
@@ -163,12 +284,12 @@ bool load(const Request& req) {
 
 		if (reported.insert(req.name).second) {
 
-			rv_log("%s type libraries (rv_%s%s_%s.til) are not installed. "
-				   "Download the type library archive from "
-				   "the releases page and extract it to one of the following "
-				   "locations:\n%s No restart is needed",
+			warning("%s type libraries (rv_%s%s_%s.til) are not installed.\n\n"
+					"Download the type library archive from the releases page "
+					"and extract it to one of the following locations:\n%s\n\n"
+					"No restart is needed",
 				req.label, req.name, req.version != nullptr ? "_v*" : "", abi,
-				searched.c_str(), get_user_idadir());
+				searched.c_str());
 		}
 
 		return false;
@@ -199,6 +320,8 @@ bool load(const Request& req) {
 	til_t* t = local->find_base(chosen->name.c_str());
 
 	if (t == nullptr) {
+
+		maybe_compress(chosen->file.c_str());
 
 		const int r =
 			add_til(chosen->file.c_str(), ADDTIL_INCOMP | ADDTIL_SILENT);

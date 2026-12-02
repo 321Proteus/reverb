@@ -4,7 +4,9 @@
  */
 #include "aeffect.hpp"
 #include "core/log.hpp"
+#include "cxx/vtable/hexrays.hpp"
 #include "db/segments.hpp"
+#include "db/names.hpp"
 #include "db/read.hpp"
 #include "debugger/breakpoint.hpp"
 #include "decomp/analysis.hpp"
@@ -12,6 +14,7 @@
 #include "decomp/stores.hpp"
 #include "ui/report.hpp"
 #include "vst2.hpp"
+#include <algorithm>
 #include <cstring>
 #include <hexrays.hpp>
 #include <ida.hpp>
@@ -100,6 +103,74 @@ qstring proto_for(const char* field) {
 	return d;
 }
 
+/**
+ * @brief Re-reads an `AEffect` built by a constructor from the most derived
+ * constructor above it
+ *
+ * The SDK's `AudioEffect` constructor fills the `AEffect` with defaults
+ * and the parameter counts it is given. The plugin's constructor passes them
+ * and sets the real values afterwards, directly or through setters
+ * (`setUniqueID`, `isSynth`, ...). Its stores are collected with the base
+ * constructors and setters inlined and their arguments bound, so its own values
+ * come last and win.
+ *
+ * Left alone when there are several derived classes (shell plugins) or the
+ * derived constructor does not reach the `AEffect` stores.
+ */
+void refine_from_derived(
+	const std::vector<aeffect_field_t>& fields, cfunc_t* cf, aeffect_hit_t& h) {
+	if (cf->argidx.empty() || cf->argidx[0] != h.root) return;
+
+	const std::vector<vtbl::ctor_leaf_t> leaves =
+		vtbl::most_derived_ctors(cf->entry_ea);
+	if (leaves.size() != 1) {
+		if (leaves.size() > 1)
+			rv_log("  %u derived constructors, AEffect values kept from %a",
+				unsigned(leaves.size()), cf->entry_ea);
+		return;
+	}
+
+	const vtbl::ctor_leaf_t& leaf = leaves[0];
+	cfuncptr_t dcf = decompile_at(leaf.ctor);
+	if (dcf == nullptr || dcf->argidx.empty()) return;
+
+	store_collector_t col(dcf);
+	col.inline_calls = true;
+	col.inline_depth = std::max(leaf.hops - 1, 0);
+	col.apply_to(&dcf->body, nullptr);
+
+	// The derived this is the same object, at the same offset
+	const int self = dcf->argidx[0];
+	std::vector<store_t> stores;
+	for (store_t s : col.stores) {
+		if (s.loc.var != self) continue;
+		s.loc.var = h.root;
+		if (s.val.t == val_t::LOCAL) {
+			if (s.val.loc.var == self) s.val.loc.var = h.root;
+			else
+				s.val = val_t{};
+		}
+		stores.push_back(std::move(s));
+	}
+
+	rv_log("  AEffect values from constructor %a (%d above %a)", leaf.ctor,
+		leaf.hops, cf->entry_ea);
+
+	aeffect_hit_t r = h;
+	r.fields.clear();
+	r.or_bits.clear();
+	resolve_fields(fields, r, stores, inf_is_64bit(), "this (wrapper object)");
+
+	auto d = r.fields.find("dispatcher");
+	if (d == r.fields.end() || d->second.v.t != val_t::ADDR ||
+		d->second.v.ea != h.fields.at("dispatcher").v.ea) {
+		rv_log("  -> the base constructor's stores are not reached, kept");
+		return;
+	}
+	h.fields = std::move(r.fields);
+	h.or_bits = std::move(r.or_bits);
+}
+
 } // namespace
 
 std::vector<aeffect_hit_t> extract_aeffects(
@@ -169,6 +240,7 @@ std::vector<aeffect_hit_t> extract_aeffects(
 		}
 
 		rv_log("  -> accepted AEffect (dispatcher %a)", d->second.v.ea);
+		refine_from_derived(fields, cf, h);
 		hits.push_back(std::move(h));
 	}
 
@@ -239,6 +311,7 @@ void apply_aeffect(const std::vector<aeffect_field_t>& fields,
 			get_ea_name(&cur, ea);
 			rv_log("    %s -> %a: keeping existing name '%s'", f.name.c_str(),
 				ea, cur.c_str());
+			note_kept_role(ea, nm.c_str());
 
 		} else if (set_name(ea, nm.c_str(), SN_NOWARN | SN_FORCE)) {
 			rv_log("    %s -> %a: named %s", f.name.c_str(), ea, nm.c_str());
