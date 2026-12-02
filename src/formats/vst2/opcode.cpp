@@ -323,12 +323,30 @@ ea_t find_plugin_vtable(ea_t entry_ea) {
 	return find_vtable_from(entry_ea, 0, 0);
 }
 
+/**
+ * @brief The VST2 SDK class the class of @p vtable derives from, by its RTTI
+ * bases: `AudioEffectX` (2.x), else `AudioEffect` (1.0), or empty
+ */
+static qstring sdk_base(ea_t vtable) {
+	rtti::class_info ci;
+	if (vtable == BADADDR || !rtti::parse_rtti(vtable, &ci)) return {};
+
+	bool effect = false;
+	for (const rtti::base_info& b : ci.bases) {
+		const qstring n = rtti::short_name(b.name);
+		if (n == "AudioEffectX") return n;
+		effect |= n == "AudioEffect";
+	}
+	return effect ? qstring("AudioEffect") : qstring();
+}
+
 bool analyze_dispatcher(
 	ea_t dispatcher_ea, ea_t vtable, int64 object_off, dispatcher_info_t& out) {
 	out = {};
 	out.dispatcher = dispatcher_ea;
 	out.vtable = vtable;
 	if (vtable != BADADDR) out.class_name = rtti::class_name(vtable);
+	out.sdk_base = sdk_base(vtable);
 
 	/*
 	dispatcher(effect, opcode, index, value, ptr, opt), object = effect->object
@@ -367,6 +385,8 @@ static void prepare_report(const std::vector<dispatcher_info_t>& infos) {
 				info.class_name.empty() ? "?" : info.class_name.c_str(),
 				info.vtable);
 			report::row("plugin object", o, info.vtable);
+			if (!info.sdk_base.empty())
+				report::row("SDK class", info.sdk_base + " (VST2 SDK)");
 		}
 
 		for (const auto& [op, s] : info.strings)

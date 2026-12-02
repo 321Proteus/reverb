@@ -1,6 +1,8 @@
 #pragma once
 #include "core/reverb.hpp"
 #include "debugger/breakpoint.hpp"
+#include "patterns/taint/taint.hpp"
+#include <cstddef>
 
 /**
  * @file format.hpp
@@ -17,6 +19,11 @@ typedef struct {
 	void (*label)(); /**< Names and types what scan() found */
 	/** Functions to break on, by the names label() gives or null */
 	const bpt_spec_t* breakpoints;
+	const taint::seed_spec_t*
+		seeds;		/**< Functions introducing audio signal input or output */
+	size_t n_seeds; /**< The total number of taint seeds */
+	const taint::dir_spec_t* dirs; /**< Members holding output buffers */
+	size_t n_dirs;				   /**< The total number of output members */
 } FormatModule;
 
 /**

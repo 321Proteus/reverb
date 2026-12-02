@@ -7,6 +7,7 @@
 #include "formats/vst3/vst3.hpp"
 #include "formats/clap/clap.hpp"
 #include "core/reverb.hpp"
+#include <iterator>
 
 namespace rv {
 
@@ -33,6 +34,46 @@ static const bpt_spec_t kVst3Bpts[] = {
 	{ "*::createView", false },
 	{ nullptr, false },
 };
+// clang-format off
+/*
+	AEffect callbacks (process, processReplacing, processDoubleReplacing):
+	void f(AEffect *, float **inputs, float **outputs, VstInt32 sampleFrames)
+	AudioEffect(X) virtuals of the same names take this in place of AEffect *.
+	processVariableIo(AudioEffectX *, VstVariableIo *) carries both buffers
+*/
+
+static const taint::seed_spec_t kVst2Seeds[] = {
+	{ "AEffect",      1, "float",         false, 4, "VST2 process inputs" },
+	{ "AEffect",      2, "float",         true,  4, "VST2 process outputs" },
+	{ "AEffect",      1, "double",        false, 8, "VST2 processDoubleReplacing inputs" },
+	{ "AEffect",      2, "double",        true,  8, "VST2 processDoubleReplacing outputs" },
+	{ "AudioEffect",  1, "float",         false, 4, "AudioEffect::process(Replacing) inputs" },
+	{ "AudioEffect",  2, "float",         true,  4, "AudioEffect::process(Replacing) outputs" },
+	{ "AudioEffect",  1, "double",        false, 8, "AudioEffect::processDoubleReplacing inputs" },
+	{ "AudioEffect",  2, "double",        true,  8, "AudioEffect::processDoubleReplacing outputs" },
+	{ "AudioEffectX", 1, "float",         false, 4, "AudioEffectX::process(Replacing) inputs" },
+	{ "AudioEffectX", 2, "float",         true,  4, "AudioEffectX::process(Replacing) outputs" },
+	{ "AudioEffectX", 1, "double",        false, 8, "AudioEffectX::processDoubleReplacing inputs" },
+	{ "AudioEffectX", 2, "double",        true,  8, "AudioEffectX::processDoubleReplacing outputs" },
+	{ "AudioEffectX", 1, "VstVariableIo", false, 4, "AudioEffectX::processVariableIo" },
+};
+
+// IAudioProcessor::process(this, ProcessData *data)
+static const taint::seed_spec_t kVst3Seeds[] = {
+	{ "IAudioProcessor", 1, "ProcessData", false, 0, "VST3 IAudioProcessor::process" },
+};
+
+// clap_plugin::process(const clap_plugin_t *, const clap_process_t *)
+static const taint::seed_spec_t kClapSeeds[] = {
+	{ "clap_plugin", 1, "clap_process", false, 0, "CLAP process" },
+};
+// clang-format on
+
+// Members of the seed structs that hold the output buffers
+static const taint::dir_spec_t kVst2Dirs[] = { { "VstVariableIo", "outputs" } };
+static const taint::dir_spec_t kVst3Dirs[] = { { "ProcessData", "outputs" } };
+static const taint::dir_spec_t kClapDirs[] = { { "clap_process",
+	"audio_outputs" } };
 
 // vst2_<AEffect field>, _<uniqueID> in shell plugins, _impl behind wrappers
 static const bpt_spec_t kVst2Bpts[] = {
@@ -71,10 +112,12 @@ static const bpt_spec_t kClapBpts[] = {
 };
 
 static const FormatModule kVst3 = { &vst3::scan, &vst3::label_factory,
-	kVst3Bpts };
-static const FormatModule kVst2 = { &vst2::scan, &vst2::label_entry,
-	kVst2Bpts };
-static const FormatModule kClap = { &clap::scan, &clap::label, kClapBpts };
+	kVst3Bpts, kVst3Seeds, std::size(kVst3Seeds), kVst3Dirs,
+	std::size(kVst3Dirs) };
+static const FormatModule kVst2 = { &vst2::scan, &vst2::label_entry, kVst2Bpts,
+	kVst2Seeds, std::size(kVst2Seeds), kVst2Dirs, std::size(kVst2Dirs) };
+static const FormatModule kClap = { &clap::scan, &clap::label, kClapBpts,
+	kClapSeeds, std::size(kClapSeeds), kClapDirs, std::size(kClapDirs) };
 
 /**
  * @brief Table of format modules for scanning, labelling, and type

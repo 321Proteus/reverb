@@ -12,10 +12,6 @@
 namespace rv::panel {
 
 /**
- * @brief Title of the panel
- */
-static constexpr const char* TITLE = "REverb";
-/**
  * @brief Id of the action that opens the panel
  */
 static constexpr const char* ACTION = "reverb:show_panel";
@@ -348,12 +344,14 @@ void show_later() {
 void init() {
 	g_icon = load_logo();
 
-	const action_desc_t desc = ACTION_DESC_LITERAL_OWNER(ACTION,
-		"REverb plugin info", &g_show_ah, &PLUGIN, nullptr,
-		"What REverb found in this plugin", g_icon, ADF_OT_PLUGIN);
+	const action_desc_t desc =
+		ACTION_DESC_LITERAL_OWNER(ACTION, TITLE, &g_show_ah, &PLUGIN, nullptr,
+			"What REverb found in this plugin", g_icon, ADF_OT_PLUGIN);
 
 	if (register_action(desc)) attach_action_to_menu(MENU, ACTION, SETMENU_APP);
 }
+
+int icon() { return g_icon; }
 
 void term() {
 	close();

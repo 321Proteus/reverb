@@ -57,6 +57,29 @@ inline call_arg_t read_call_arg(cexpr_t* a) {
 		r.ea = a->obj_ea;
 		break;
 
+	case cot_idx: {
+		// &aHttpsGithubCom[22]: a string merged into the tail of another
+		const cexpr_t* b = strip_casts(a->x);
+		const cexpr_t* i = strip_casts(a->y);
+		const size_t es = a->type.get_size();
+		if (r.ref && b->op == cot_obj && i->op == cot_num && es != BADSIZE) {
+			r.k = call_arg_t::OBJ;
+			r.ea = b->obj_ea + i->numval() * es;
+		}
+		break;
+	}
+
+	case cot_memref: {
+		// juce::JuceVST3Component::iid.data: an array member of a global, whose
+		// value is its address
+		const cexpr_t* b = strip_casts(a->x);
+		if (b->op == cot_obj && a->type.is_array()) {
+			r.k = call_arg_t::OBJ;
+			r.ea = b->obj_ea + a->m;
+		}
+		break;
+	}
+
 	case cot_var:
 		r.k = call_arg_t::VAR;
 		r.var = a->v.idx;

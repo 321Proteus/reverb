@@ -1,3 +1,6 @@
+#include "cxx/rtti/hierarchy.hpp"
+#include "ui/progress.hpp"
+#include "ui/signal_view.hpp"
 #include "core/log.hpp"
 #include "db/type_name.hpp"
 #include "formats/format.hpp"
@@ -25,6 +28,7 @@
 #include "db/report.hpp"
 #include "debugger/breakpoint.hpp"
 #include "debugger/launch.hpp"
+#include "patterns/taint/taint.hpp"
 
 /**
  * @brief Find and load the TIL library containing the plugin format types
@@ -98,18 +102,36 @@ static void run_scan(rv::InterfaceSet is) {
 	rv::report::clear();
 	report_overview(is);
 
-	is.for_each([](const rv::Interface iface) {
-		const rv::FormatModule* mod = rv::get_format_module(iface);
-		if (!mod) return;
+	// the wait box for the whole analysis; the stages below name themselves
+	rv::ui::progress_t run("Analyzing the plugin");
+	auto stopped = [] { return rv::ui::progress_t::cancelled(); };
 
-		if (mod->scan != nullptr) mod->scan();
-		if (mod->label != nullptr) mod->label();
-	});
+	{
+		rv::ui::progress_t p("Reading the plugin formats");
+		is.for_each([&](const rv::Interface iface) {
+			const rv::FormatModule* mod = rv::get_format_module(iface);
+			if (!mod || stopped()) return;
 
-	rv::vtbl::reconstruct();
-	rv::debug::add_breakpoints(is, rv::get_detected_framework().fw);
+			if (mod->scan != nullptr) mod->scan();
+			if (mod->label != nullptr) mod->label();
+		});
+	}
+
+	rv::rtti::class_hierarchy classes;
+	rv::vtbl::ctor_index_t ctors;
+	rv::vtbl::object_index_t objects;
+	if (!stopped()) classes.build();
+	if (!stopped()) rv::vtbl::reconstruct(classes, &ctors, &objects);
+	if (!stopped() && is.has(rv::Interface::VST2))
+		rv::vst2::type_object(classes, objects);
+	if (!stopped())
+		rv::debug::add_breakpoints(is, rv::get_detected_framework().fw);
+	if (!stopped()) rv::taint::run(is, classes, ctors, objects);
+	if (stopped()) rv_log("Analysis cancelled, the remaining stages skipped");
+
 	rv::store_report(rv::report::entries());
 	rv::panel::show_later();
+	rv::signal_view::show_later(); // a tab of the report, opened first
 }
 
 /** @brief Classify the format(s) and framework + load types */
@@ -153,12 +175,21 @@ static ssize_t idaapi ui_event_cb(
 		g_pending = pending_t::NONE;
 		rv::reset_type_cache();
 		rv::panel::close();
+		rv::signal_view::close();
 		rv::report::clear();
 		return 0;
 	}
 
+	if (notification_code == ui_finish_populating_widget_popup) {
+		TWidget* w = va_arg(va, TWidget*);
+		rv::signal_view::on_popup(w, va_arg(va, TPopupMenu*));
+		return 0;
+	}
+
 	if (notification_code == ui_widget_visible) {
-		rv::panel::on_visible(va_arg(va, TWidget*)); // names may have changed
+		TWidget* w = va_arg(va, TWidget*); // names may have changed
+		rv::panel::on_visible(w);
+		rv::signal_view::on_visible(w);
 		return 0;
 	}
 
@@ -178,6 +209,8 @@ static ssize_t idaapi ui_event_cb(
 		if (!is_new && rv::load_report(stored)) {
 			rv::report::assign(std::move(stored));
 			rv_log("Loaded the plugin info saved in the database");
+			if (rv::signal_view::load())
+				rv_log("Loaded the signal propagation saved in the database");
 
 		} else if (auto_is_ok()) {
 			rv_log("Analysis already performed, scanning now");
@@ -198,7 +231,9 @@ static ssize_t idaapi idb_event_cb(
 	void* user_data, int notification_code, va_list va) {
 
 	if (notification_code == idb_event::renamed) {
-		if (rv::report::has_addr(va_arg(va, ea_t))) rv::panel::refresh_later();
+		const ea_t ea = va_arg(va, ea_t);
+		if (rv::report::has_addr(ea)) rv::panel::refresh_later();
+		rv::signal_view::on_renamed(ea);
 		return 0;
 	}
 
@@ -221,8 +256,10 @@ static ssize_t idaapi idb_event_cb(
 static ssize_t idaapi idp_event_cb(
 	void* user_data, int notification_code, va_list va) {
 
-	if (notification_code == processor_t::ev_ending_undo)
+	if (notification_code == processor_t::ev_ending_undo) {
 		rv::panel::refresh_later();
+		rv::signal_view::refresh_later();
+	}
 	return 0;
 }
 
@@ -241,6 +278,7 @@ static plugmod_t* idaapi init(void) {
 	hook_to_notification_point(HT_IDB, idb_event_cb);
 	hook_to_notification_point(HT_IDP, idp_event_cb);
 	rv::panel::init();
+	rv::signal_view::init(rv::panel::icon());
 	rv::debug::init();
 
 	rv_log("plugin initialized");
@@ -250,6 +288,7 @@ static plugmod_t* idaapi init(void) {
 
 static void idaapi term(void) {
 	rv::debug::term();
+	rv::signal_view::term();
 	rv::panel::term();
 	unhook_from_notification_point(HT_UI, ui_event_cb);
 	unhook_from_notification_point(HT_IDB, idb_event_cb);

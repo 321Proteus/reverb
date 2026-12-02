@@ -28,6 +28,12 @@ namespace rv::vtbl {
 ea_t ref(cexpr_t* e);
 
 /**
+ * @brief The struct and offset of the typed field @p e reads or writes:
+ * `p->m` or `s.m`
+ */
+bool typed_field(cexpr_t* e, qstring& st, int64& off);
+
+/**
  * @brief Finds stores of a vtable into an object: `*(this + off) = vtable`
  *
  * Locals that hold the object, or a pointer into it, fold back to it: copies,
