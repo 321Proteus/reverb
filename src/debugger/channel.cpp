@@ -5,6 +5,7 @@
  * the channel, or writes it to a file
  */
 #include "channel.hpp"
+#include "cli.hpp"
 #include "controls.hpp"
 #include "core/log.hpp"
 #include "settings.hpp"
@@ -129,8 +130,10 @@ static void drain_channel() {
 			if (g_client == net::BADSOCK) return;
 		}
 
-		rv_log("reverb-minihost connected");
+		rv_log("reverb-minihost connected: type its commands with REverb "
+			   "chosen in the IDA Output panel's Interpreter box");
 		refresh_controls();
+		show_cli(true);
 	}
 
 	char buf[4096];
@@ -145,6 +148,7 @@ static void drain_channel() {
 		close_client();
 		rv_log("reverb-minihost disconnected");
 		refresh_controls();
+		show_cli(false);
 	}
 }
 
@@ -162,6 +166,7 @@ void end_run() {
 	drain_channel();
 	close_client();
 	close_pending();
+	show_cli(false);
 	g_remote_run = false;
 	drain_log();
 

@@ -3,6 +3,8 @@ target_sources(reverb PRIVATE
     breakpoint.hpp
     channel.cpp
     channel.hpp
+    cli.cpp
+    cli.hpp
     controls.cpp
     controls.hpp
     launch.cpp

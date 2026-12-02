@@ -74,16 +74,21 @@ struct typed_ah_t : public command_ah_t {
 	int idaapi activate(action_activation_ctx_t*) override {
 		static qstring last = "info";
 		qstring cmd = last;
+
 		if (!ask_str(&cmd, HIST_CMD,
 				"Minihost command (info, play, pause, blocks N, gui, mute, "
 				"volume dB, signal [side] sine:1000:440:-12, note C4, loop N, "
 				"endloop, quit)"))
 			return 0;
+
 		cmd.trim2();
 		if (cmd.empty()) return 0;
+
 		last = cmd;
+		rv_host_echo("%s", cmd.c_str());
 		if (!send_command(cmd.c_str()))
 			rv_log("reverb-minihost is not connected");
+
 		return 0;
 	}
 };

@@ -10,6 +10,7 @@
  */
 // channel.hpp first: winsock2.h must come before windows.h
 #include "channel.hpp"
+#include "cli.hpp"
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -549,6 +550,7 @@ void init() {
 }
 
 void term() {
+	show_cli(false);
 	term_controls();
 	end_start_watch();
 	unhook_from_notification_point(HT_DBG, dbg_cb);
