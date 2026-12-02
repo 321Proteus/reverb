@@ -70,6 +70,9 @@ struct Block {
 	const float* input;		///< @c frames samples of the test signal
 	const NoteEvent* notes; ///< Sorted by offset
 	size_t num_notes;
+	/// Left and right, @c frames samples each, zeroed: the host copies its
+	/// main output there (Channels::copy_to) for the speakers
+	float* const* output;
 
 	/// Position of the first frame in quarter notes
 	double ppq() const { return sample_pos / sample_rate * tempo / 60.0; }
@@ -88,6 +91,8 @@ public:
 	void clear(uint32_t frames);
 	/// The largest magnitude of the first @p frames of every channel
 	float peak(uint32_t frames) const;
+	/// Copies the first two channels to @p stereo (a single one to both)
+	void copy_to(float* const* stereo, uint32_t frames) const;
 
 private:
 	std::vector<std::vector<float>> data_;

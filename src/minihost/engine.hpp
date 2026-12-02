@@ -1,4 +1,5 @@
 #pragma once
+#include "audio/audio.hpp"
 #include "host.hpp"
 #include <atomic>
 #include <cstdint>
@@ -7,7 +8,8 @@
 /**
  * @file engine.hpp
  * @brief Drives a PluginHost's processing from an audio thread: a test signal
- * a repeating note for instruments, and no audio device
+ * and a repeating note for instruments in, the main output out to the audio
+ * device (see audio/audio.hpp)
  */
 namespace rv::host {
 
@@ -25,8 +27,11 @@ struct EngineOptions {
 	/// A note on every second, off half a second later: instruments are silent
 	/// without notes, effects ignore them
 	bool notes = true;
-	/// Paces the blocks like an audio device would; off runs them flat out
+	/// Paces the blocks like an audio device would; off runs them flat out,
+	/// with no audio output
 	bool realtime = true;
+	/// Plays the output on the default device
+	bool audio = true;
 	double tempo = 120;
 };
 
@@ -63,8 +68,13 @@ private:
 	void make_block(
 		int64_t pos, uint32_t frames, std::vector<NoteEvent>* notes);
 
+	/// Waits for room for a block in the stream; false when told to quit
+	bool wait_for_room();
+
 	PluginHost& host_;
 	EngineOptions opts_;
+	std::unique_ptr<audio::Stream> stream_; ///< Null when not realtime
+	std::unique_ptr<audio::Output> output_;
 	std::thread thread_;
 	bool active_ = false;
 
@@ -75,6 +85,8 @@ private:
 	std::atomic<bool> started_{ false }; ///< start_processing() succeeded
 
 	std::vector<float> input_;
+	std::vector<float> out_l_, out_r_; ///< The main output, for the stream
+	float* out_[2] = {};
 	uint32_t noise_ = 0x12345678;
 };
 

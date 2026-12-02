@@ -66,14 +66,16 @@ static void usage(const char* argv0) {
 		"  --class N    which plugin of a multi-plugin module (default 0)\n"
 		"  --exit       unload once loaded, or once --blocks are run (test)\n"
 		"\n"
-		"Processing (no audio device: a test signal in, the output dropped):\n"
+		"Processing (a test signal in, the main output to the default audio\n"
+		"device at -12 dB):\n"
 		"  --rate HZ        sample rate (default 48000)\n"
 		"  --block N        frames per block (default 512)\n"
 		"  --signal S       sine | impulse | noise | silence (default sine)\n"
 		"  --no-notes       no note every second for instruments\n"
 		"  --blocks N       run N blocks, then pause (default: keep playing)\n"
 		"  --paused         activate, but don't run blocks until 'play'\n"
-		"  --fast           don't pace the blocks in real time\n"
+		"  --fast           don't pace the blocks in real time (no audio)\n"
+		"  --no-audio       don't play the output (the clock paces blocks)\n"
 		"  --no-process     stop after creating the instance\n"
 		"  --step           wait before each lifecycle phase for 'next': "
 		"load,\n"
@@ -259,6 +261,9 @@ int main(int argc, char** argv) {
 
 		else if (a == "--fast")
 			eng.realtime = false;
+
+		else if (a == "--no-audio")
+			eng.audio = false;
 
 		else if (a == "--no-process")
 			processing = false;

@@ -34,6 +34,14 @@ void Channels::clear(uint32_t frames) {
 		std::fill(ch.begin(), ch.begin() + frames, 0.f);
 }
 
+void Channels::copy_to(float* const* stereo, uint32_t frames) const {
+	if (data_.empty()) return;
+	const float* l = data_[0].data();
+	const float* r = data_.size() > 1 ? data_[1].data() : l;
+	std::copy(l, l + frames, stereo[0]);
+	std::copy(r, r + frames, stereo[1]);
+}
+
 float Channels::peak(uint32_t frames) const {
 	float p = 0.f;
 	for (const auto& ch : data_)
@@ -85,6 +93,24 @@ bool Engine::start() {
 
 	active_ = true;
 	input_.assign(s.block_size, 0.f);
+	out_l_.assign(s.block_size, 0.f);
+	out_r_.assign(s.block_size, 0.f);
+	out_[0] = out_l_.data();
+	out_[1] = out_r_.data();
+
+	if (opts_.realtime) {
+		stream_ = std::make_unique<audio::Stream>(s.sample_rate, s.block_size);
+		std::string why = "turned off";
+		if (opts_.audio) output_ = audio::open_device(*stream_, &why);
+		if (!output_) {
+			output_ = audio::open_clock(*stream_, s.block_size);
+			rv_host_log(
+				"audio output: none (%s), paced by the clock", why.c_str());
+		} else
+			rv_host_log("audio output: %s, at %.0f dB",
+				output_->describe().c_str(), stream_->volume_db());
+	}
+
 	quit_ = false;
 	thread_ = std::thread(&Engine::thread_main, this);
 
@@ -99,6 +125,9 @@ void Engine::stop() {
 		quit_ = true;
 		thread_.join();
 	}
+	// The output reads the stream: it goes first
+	output_.reset();
+	stream_.reset();
 
 	if (active_) {
 		step("deactivate");
@@ -166,13 +195,22 @@ void Engine::make_block(
 		notes->push_back({ uint32_t(t - pos), 60, 0.8f, (t % second) == 0 });
 }
 
+bool Engine::wait_for_room() {
+	const uint32_t frames = opts_.setup.block_size;
+	while (!quit_) {
+		const uint32_t room = stream_->writable();
+		if (room >= frames) return true;
+		// Half the time the output takes to read the missing frames
+		const double us = 1e6 * (frames - room) / opts_.setup.sample_rate;
+		std::this_thread::sleep_for(
+			std::chrono::microseconds(int64_t(std::max(500.0, us / 2))));
+	}
+	return false;
+}
+
 void Engine::thread_main() {
 	t_audio = true;
-	using clock = std::chrono::steady_clock;
 	const ProcessSetup s = opts_.setup;
-	const auto period = std::chrono::duration_cast<clock::duration>(
-		std::chrono::duration<double>(s.block_size / s.sample_rate));
-
 	std::vector<NoteEvent> notes;
 
 	int64_t pos = 0;
@@ -180,14 +218,12 @@ void Engine::thread_main() {
 	int64_t wnd_frames = 0;
 
 	bool log_first = false;
-
-	auto last = clock::now();
+	bool log_bad = false;
 
 	while (!quit_) {
 		const int64_t b = budget_;
 		if (b == 0) {
 			std::this_thread::sleep_for(std::chrono::milliseconds(10));
-			last = clock::now();
 			continue;
 		}
 
@@ -201,11 +237,24 @@ void Engine::thread_main() {
 			started_ = true;
 		}
 
+		if (stream_ && !wait_for_room()) break;
+
 		if (pos == 0) step("process");
 		make_block(pos, s.block_size, &notes);
+		std::fill(out_l_.begin(), out_l_.end(), 0.f);
+		std::fill(out_r_.begin(), out_r_.end(), 0.f);
 		const Block block{ s.block_size, pos, s.sample_rate, opts_.tempo,
-			input_.data(), notes.data(), notes.size() };
+			input_.data(), notes.data(), notes.size(), out_ };
 		const float peak = host_.process(block);
+
+		if (stream_ &&
+			stream_->write(out_l_.data(), out_r_.data(), s.block_size) &&
+			!log_bad) {
+			rv_host_log("block %llu: the output has NaN or infinite samples, "
+						"silenced (only the first is logged)",
+				(unsigned long long)blocks_.load());
+			log_bad = true;
+		}
 
 		pos += s.block_size;
 		blocks_++;
@@ -233,16 +282,6 @@ void Engine::thread_main() {
 			// Only count down a budget nobody changed meanwhile
 			if (budget_.compare_exchange_strong(cur, b - 1) && b == 1)
 				rv_host_log("ran the requested blocks, paused");
-		}
-
-		if (opts_.realtime) {
-			last += period;
-			const auto now = clock::now();
-			if (now < last) std::this_thread::sleep_until(last);
-
-			// Stop racing if far behind (e.g. after a breakpoint)
-			else if (now - last > std::chrono::milliseconds(100))
-				last = now;
 		}
 	}
 
