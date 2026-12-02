@@ -212,6 +212,7 @@ public:
 		else
 			effect_->process(
 				effect_, in_.ptrs(), out_.ptrs(), VstInt32(b.frames));
+		out_.copy_to(b.output, b.frames);
 		return out_.peak(b.frames);
 	}
 

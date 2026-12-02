@@ -425,6 +425,9 @@ public:
 			process_failed_ = true;
 		}
 
+		// The first port is the main one
+		if (!outs_.empty()) outs_[0].copy_to(b.output, b.frames);
+
 		float peak = 0.f;
 		for (const host::Channels& ch : outs_)
 			peak = std::max(peak, ch.peak(b.frames));

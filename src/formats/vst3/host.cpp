@@ -244,6 +244,8 @@ public:
 			process_failed_ = true;
 		}
 
+		if (!outs_.empty()) outs_[0].ch.copy_to(b.output, b.frames);
+
 		float peak = 0.f;
 		for (const Bus& bus : outs_)
 			peak = std::max(peak, bus.ch.peak(b.frames));
@@ -335,14 +337,14 @@ public:
 	bool open_editor(
 		const host::gui::Parent& parent, int* width, int* height) override {
 		using host::gui::Api;
-		const char* type = parent.api == Api::Win32   ? "HWND"
+		const char* type = parent.api == Api::Win32	  ? "HWND"
 						   : parent.api == Api::Cocoa ? "NSView"
 													  : "X11EmbedWindowID";
 
 		view_ = (IPlugView*)controller_->__vftable->createView(
 			controller_, "editor");
-		rv_host_log("IEditController::createView(\"editor\") -> %p",
-			(void*)view_);
+		rv_host_log(
+			"IEditController::createView(\"editor\") -> %p", (void*)view_);
 		if (view_ == nullptr) return false;
 
 		IPlugView_vtbl* v = view_->__vftable;
@@ -356,8 +358,8 @@ public:
 		// The frame first: the view may resize as it attaches
 		v->setFrame(view_, &g_frame);
 		const tresult r = v->attached(view_, parent.handle, type);
-		rv_host_log("IPlugView::attached(%p, \"%s\") -> %d", parent.handle,
-			type, r);
+		rv_host_log(
+			"IPlugView::attached(%p, \"%s\") -> %d", parent.handle, type, r);
 		if (r != kResultOk) {
 			release_view();
 			return false;
@@ -486,7 +488,9 @@ private:
 			connected_ = on;
 		} else if (on) {
 			rv_host_log("no IConnectionPoint on the %s: they don't talk",
-				a ? "controller" : b ? "component" : "component or controller");
+				a	? "controller"
+				: b ? "component"
+					: "component or controller");
 		}
 
 		if (a) ((IConnectionPoint*)a)->__vftable->release((IConnectionPoint*)a);
