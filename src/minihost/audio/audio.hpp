@@ -94,6 +94,12 @@ public:
 std::unique_ptr<Output> open_device(Stream& stream, std::string* err);
 
 /**
+ * @brief The default output device's sample rate, 0 when there's no device
+ * (or no backend). Can be overridden by --rate
+ */
+double device_rate();
+
+/**
  * @brief Reads @p stream every @p block_size frames on a steady clock, as a
  * device would, and drops the audio: the engine's pacing without a device
  */

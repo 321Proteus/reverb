@@ -11,4 +11,6 @@ std::unique_ptr<Output> open_device(Stream&, std::string* err) {
 	return nullptr;
 }
 
+double device_rate() { return 0; }
+
 } // namespace rv::host::audio

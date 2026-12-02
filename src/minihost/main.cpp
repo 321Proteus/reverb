@@ -1,3 +1,4 @@
+#include "audio/audio.hpp"
 #include "engine.hpp"
 #include "formats/host.hpp"
 #include "gui/editor.hpp"
@@ -68,7 +69,8 @@ static void usage(const char* argv0) {
 		"\n"
 		"Processing (a test signal in, the main output to the default audio\n"
 		"device at -12 dB):\n"
-		"  --rate HZ        sample rate (default 48000)\n"
+		"  --rate HZ        sample rate (default: the audio device's, else "
+		"48000)\n"
 		"  --block N        frames per block (default 512)\n"
 		"  --signal S       sine | impulse | noise | silence (default sine)\n"
 		"  --no-notes       no note every second for instruments\n"
@@ -200,6 +202,7 @@ int main(int argc, char** argv) {
 	bool paused = false;
 	bool stepping = false;
 	bool gui = true;
+	bool rate_given = false;
 	int64_t blocks = -1; // -1: play
 
 	for (int i = 1; i < argc; ++i) {
@@ -236,10 +239,11 @@ int main(int argc, char** argv) {
 		} else if (a == "--class" && i + 1 < argc)
 			opts.class_index = std::atoi(argv[++i]);
 
-		else if (a == "--rate" && i + 1 < argc)
+		else if (a == "--rate" && i + 1 < argc) {
 			eng.setup.sample_rate = std::atof(argv[++i]);
+			rate_given = true;
 
-		else if (a == "--block" && i + 1 < argc)
+		} else if (a == "--block" && i + 1 < argc)
 			eng.setup.block_size = uint32_t(std::atoi(argv[++i]));
 
 		else if (a == "--signal" && i + 1 < argc) {
@@ -285,6 +289,11 @@ int main(int argc, char** argv) {
 			return 2;
 		}
 	}
+
+	// Like a DAW: the plugin runs at the device's rate, no conversion
+	if (!rate_given && eng.audio && eng.realtime)
+		if (const double r = audio::device_rate(); r >= 1000)
+			eng.setup.sample_rate = r;
 
 	if (path.empty() || eng.setup.sample_rate < 1000 ||
 		eng.setup.block_size == 0 || eng.setup.block_size > 65536) {
