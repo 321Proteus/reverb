@@ -24,10 +24,15 @@ struct host_settings_t {
 	bool step = false; ///< Wait before each lifecycle phase for Next step
 	bool realtime = true;
 	bool process = true;
-	bool gui = true; ///< Open the plugin's editor at start (else --no-gui)
-	bool audio = true; ///< Play the output on the device (else --no-audio)
+	bool gui = true;	///< Open the plugin's editor at start (else --no-gui)
+	bool audio = true;	///< Play the output on the device (else --no-audio)
 	qstring extra;		///< Appended to the arguments as typed
 	qstring state_file; ///< Loaded after init (--state); empty for none
+
+	// Custom (sppofed) host identity, empty for the minihost's own
+	qstring host_name;	  ///< --host-name
+	qstring host_vendor;  ///< --host-vendor
+	qstring host_version; ///< --host-version
 
 	// With a remote debugger: the target's paths, and the minihost's port
 	qstring remote_minihost; ///< Empty: next to the plugin's bundle

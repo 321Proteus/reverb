@@ -117,6 +117,8 @@ bool edit_settings() {
 					(s.realtime ? 4 : 0) | (s.process ? 8 : 0);
 	ushort output = (s.gui ? 1 : 0) | (s.audio ? 2 : 0);
 	qstring extra = s.extra, state = s.state_file;
+	qstring hname = s.host_name, hvendor = s.host_vendor,
+			hversion = s.host_version;
 	qstring rminihost = s.remote_minihost, rplugin = s.remote_plugin;
 	sval_t rport = s.remote_port;
 
@@ -155,6 +157,15 @@ bool edit_settings() {
 		"<#Passed as typed, before the plugin path#"
 		"~E~xtra arguments     :q:1024:40::>\n"
 		"\n"
+		"Who the host says it is to the plugin (empty for reverb-minihost)\n"
+		"<#VST2 product string, VST3 IHostApplication::getName, "
+		"clap_host name#"
+		"Host na~m~e           :q:256:40::>\n"
+		"<#VST2 vendor string, clap_host vendor#"
+		"Host ~v~endor         :q:256:40::>\n"
+		"<#Dotted, e.g. 12.1.5: VST2 gets it as 12150#"
+		"Host version         :q:64:12::>\n"
+		"\n"
 		"With a remote debugger, on the target machine\n"
 		"<#Empty for the target OS's reverb-minihost next to the plugin "
 		"bundle#"
@@ -167,7 +178,8 @@ bool edit_settings() {
 	for (;;) {
 
 		if (ask_form(form, &formats, &format_sel, &cls, &rate, &block, &signals,
-				&signal_sel, &checks, &output, &state, &extra, &rminihost,
+				&signal_sel, &checks, &output, &state, &extra, &hname, &hvendor,
+				&hversion, &rminihost,
 				&rplugin, &rport) != 1)
 			return false;
 
@@ -198,6 +210,12 @@ bool edit_settings() {
 	s.extra.trim2();
 	s.state_file = state;
 	s.state_file.trim2();
+	s.host_name = hname;
+	s.host_name.trim2();
+	s.host_vendor = hvendor;
+	s.host_vendor.trim2();
+	s.host_version = hversion;
+	s.host_version.trim2();
 
 	s.remote_minihost = rminihost;
 	s.remote_minihost.trim2();

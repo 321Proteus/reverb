@@ -222,6 +222,12 @@ static qstring settings_args(const host_settings_t& s, Interface format) {
 	if (!s.audio) a += " --no-audio";
 	if (!s.state_file.empty())
 		a.cat_sprnt(" --state \"%s\"", s.state_file.c_str());
+	if (!s.host_name.empty())
+		a.cat_sprnt(" --host-name \"%s\"", s.host_name.c_str());
+	if (!s.host_vendor.empty())
+		a.cat_sprnt(" --host-vendor \"%s\"", s.host_vendor.c_str());
+	if (!s.host_version.empty())
+		a.cat_sprnt(" --host-version \"%s\"", s.host_version.c_str());
 	if (!s.extra.empty()) a.cat_sprnt(" %s", s.extra.c_str());
 
 	return a;

@@ -223,7 +223,8 @@ void host_request_restart(const clap_host*) { rv_host_log("request_restart"); }
 void host_request_process(const clap_host*) { rv_host_log("request_process"); }
 void host_request_callback(const clap_host*) { g_callback_requested = true; }
 
-const clap_host_t g_host = { { 1, 2, 0 }, nullptr, "reverb-minihost", "REverb",
+// name, vendor and version are set from host::identity() at load
+clap_host_t g_host = { { 1, 2, 0 }, nullptr, "reverb-minihost", "REverb",
 	"", "0.1", host_get_extension, host_request_restart, host_request_process,
 	host_request_callback };
 
@@ -232,6 +233,11 @@ public:
 	Interface format() const override { return Interface::CLAP; }
 
 	bool load(host::SharedLib& lib, const host::LoadOptions& opts) override {
+		const host::HostIdentity& id = host::identity();
+		g_host.name = id.name.c_str();
+		g_host.vendor = id.vendor.c_str();
+		g_host.version = id.version.c_str();
+
 		// clap_entry is a data symbol: the struct itself, not a function
 		entry_ = (const clap_plugin_entry*)lib.sym("clap_entry");
 		if (entry_ == nullptr) {

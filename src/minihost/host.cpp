@@ -50,6 +50,26 @@ void rv_host_log(const char* fmt, ...) {
 
 namespace rv::host {
 
+HostIdentity& identity() {
+	static HostIdentity id;
+	return id;
+}
+
+int32_t HostIdentity::vst2_version() const {
+	int parts[4] = {};
+	std::sscanf(version.c_str(), "%d.%d.%d.%d", &parts[0], &parts[1], &parts[2],
+		&parts[3]);
+	int32_t v = parts[0] * 1000;
+	for (int i = 1; i < 4; i++)
+		v += std::clamp(parts[i], 0, 9) * (i == 1 ? 100 : i == 2 ? 10 : 1);
+	return v;
+}
+
+bool HostIdentity::spoofed() const {
+	const HostIdentity def;
+	return name != def.name || vendor != def.vendor || version != def.version;
+}
+
 // Step mode
 
 static std::atomic<bool> g_stepping{ false };

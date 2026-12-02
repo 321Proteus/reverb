@@ -88,6 +88,13 @@ static void usage(const char* argv0) {
 		"                   ('run' stops stepping)\n"
 		"  --state FILE     load the plugin's state from FILE after init\n"
 		"  --no-gui         don't open the plugin's editor ('gui' still does)\n"
+		"\n"
+		"The host data to show to the plugin:\n"
+		"  --host-name S    default reverb-minihost\n"
+		"  --host-vendor S  default REverb\n"
+		"  --host-version V default 1.0 (VST2 gets 1000 for 1.0, 12150 for "
+		"12.1.5)\n"
+		"\n"
 		"  --connect A  connect to the REverb plugin at A (127.0.0.1:port):\n"
 		"               the log goes to IDA, and IDA can send commands\n"
 		"  --listen A   for a remote target: wait for the REverb plugin to\n"
@@ -314,6 +321,15 @@ int main(int argc, char** argv) {
 		else if (a == "--state" && i + 1 < argc)
 			state_file = argv[++i];
 
+		else if (a == "--host-name" && i + 1 < argc)
+			identity().name = argv[++i];
+
+		else if (a == "--host-vendor" && i + 1 < argc)
+			identity().vendor = argv[++i];
+
+		else if (a == "--host-version" && i + 1 < argc)
+			identity().version = argv[++i];
+
 		else if (!a.empty() && a[0] != '-' && path.empty())
 			path = a;
 
@@ -357,6 +373,11 @@ int main(int argc, char** argv) {
 
 	if (opts.bundle_path != opts.binary_path)
 		rv_host_log("bundle: %s", opts.bundle_path.c_str());
+
+	if (identity().spoofed())
+		rv_host_log("host identity: \"%s\" by \"%s\", version %s",
+			identity().name.c_str(), identity().vendor.c_str(),
+			identity().version.c_str());
 
 	{
 		const size_t sep = opts.bundle_path.find_last_of("/\\");

@@ -45,6 +45,14 @@ bool should_log(VstInt32 opcode) {
 	return n < 3;
 }
 
+// Into a vendor or product string buffer: 64 bytes (kVstMaxVendorStrLen)
+void copy_string(void* ptr, const std::string& s) {
+	if (!ptr) return;
+	const size_t n = std::min<size_t>(s.size(), 63);
+	std::memcpy(ptr, s.data(), n);
+	((char*)ptr)[n] = 0;
+}
+
 VstIntPtr host_callback(AEffect*, VstInt32 opcode, VstInt32 index,
 	VstIntPtr value, void* ptr, float) {
 
@@ -81,16 +89,16 @@ VstIntPtr host_callback(AEffect*, VstInt32 opcode, VstInt32 index,
 									   : kVstProcessLevelUser;
 
 	case audioMasterGetVendorString:
-		if (ptr) std::strcpy((char*)ptr, "REverb");
+		copy_string(ptr, host::identity().vendor);
 		return 1;
 
 	case audioMasterGetProductString:
-		if (ptr) std::strcpy((char*)ptr, "reverb-minihost");
+		copy_string(ptr, host::identity().name);
 		return 1;
 
-	case audioMasterGetVendorVersion: return 1000;
+	case audioMasterGetVendorVersion: return host::identity().vst2_version();
 
-	case audioMasterSizeWindow: // index x value
+	case audioMasterSizeWindow:		  // index x value
 		if (!host::on_main_thread()) return 0;
 		return host::resize_editor_window(int(index), int(value)) ? 1 : 0;
 
@@ -309,8 +317,8 @@ public:
 		editor_rect(width, height);
 
 		// Linux: the X11 Window id, and the Display* in value (as Ardour)
-		const VstIntPtr r = dispatch(
-			effEditOpen, 0, VstIntPtr(parent.display), parent.handle);
+		const VstIntPtr r =
+			dispatch(effEditOpen, 0, VstIntPtr(parent.display), parent.handle);
 		rv_host_log("effEditOpen(%p) -> %ld", parent.handle, (long)r);
 		editor_open_ = true; // its return value means little
 
@@ -338,8 +346,7 @@ private:
 	void editor_rect(int* width, int* height) const {
 		ERect* r = nullptr;
 		dispatch(effEditGetRect, 0, 0, &r);
-		if (r == nullptr || r->right <= r->left || r->bottom <= r->top)
-			return;
+		if (r == nullptr || r->right <= r->left || r->bottom <= r->top) return;
 		*width = r->right - r->left;
 		*height = r->bottom - r->top;
 	}

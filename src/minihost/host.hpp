@@ -149,6 +149,28 @@ enum class Edit {
  */
 void report_edit(Edit what, uint32_t id);
 
+/**
+ * @brief Host data presented to the plugin:
+ * VST2: vendor and product strings and vendor version
+ * VST3: IHostApplication::getName
+ * CLAP: name, vendor and version
+ * Set from the command line before the module loads (--host-name,
+ * --host-vendor, --host-version)
+ */
+struct HostIdentity {
+	std::string name = "reverb-minihost";
+	std::string vendor = "REverb";
+	std::string version = "1.0"; ///< Dotted, as CLAP has it
+
+	/// version as VST2 audioMasterGetVendorVersion: 12.1.5 -> 12150
+	int32_t vst2_version() const;
+	/// Whether any differs from the defaults
+	bool spoofed() const;
+};
+
+/// The one HostIdentity
+HostIdentity& identity();
+
 /// True on the thread that runs main() (see mark_main_thread)
 bool on_main_thread();
 /// True on the engine's audio thread

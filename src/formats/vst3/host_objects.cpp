@@ -26,11 +26,29 @@ tresult RV_PLUGIN_API host_qi(
 uint32 RV_PLUGIN_API host_ref(IHostApplication*) { return 1; }
 
 tresult RV_PLUGIN_API host_get_name(IHostApplication*, TChar* name) {
-	const char* n = "reverb-minihost";
-	int i = 0;
-	for (; n[i] && i < 127; ++i)
-		name[i] = (TChar)n[i];
-	name[i] = 0;
+	static std::atomic<bool> logged{ false };
+	if (!logged.exchange(true)) rv_host_log("IHostApplication::getName");
+	if (!name) return kResultFalse;
+
+	// UTF-8 to UTF-16, into a String128
+	const std::string& s = host::identity().name;
+	int n = 0;
+	for (size_t i = 0; i < s.size() && n < 126;) {
+		const unsigned char c = (unsigned char)s[i];
+		const int len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+		uint32_t cp = len == 1 ? c : c & (0x3F >> (len - 1));
+		for (int k = 1; k < len && i + k < s.size(); k++)
+			cp = (cp << 6) | ((unsigned char)s[i + k] & 0x3F);
+		i += len;
+
+		if (cp >= 0x10000) {
+			cp -= 0x10000;
+			name[n++] = TChar(0xD800 + (cp >> 10));
+			name[n++] = TChar(0xDC00 + (cp & 0x3FF));
+		} else
+			name[n++] = TChar(cp);
+	}
+	name[n] = 0;
 
 	return kResultOk;
 }
