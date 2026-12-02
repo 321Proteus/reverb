@@ -11,6 +11,9 @@
  */
 namespace rv::host::audio {
 
+constexpr double TWO_PI = 6.283185307179586;
+constexpr double MAX_DURATION = 60000;
+
 /**
  * @brief A basic piece of stereo audio that can be played one or more times, or
  * a note held for the first half of it

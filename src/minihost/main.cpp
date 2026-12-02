@@ -115,6 +115,9 @@ static void usage(const char* argv0) {
 		"      impulse[:LEN_MS[:DBFS]]     default impulse:1000:0\n"
 		"      noise[:LEN_MS[:DBFS]]       default noise:1000:-12\n"
 		"      silence                     stops it at once\n"
+		"      FILE.wav                    PCM or float, mono or stereo,\n"
+		"                                  not resampled (the rest of the\n"
+		"                                  line, quotes optional)\n"
 		"  'note KEY[:LEN_MS[:VELOCITY]]', KEY 0..127 or C4 (60), F#3, Bb2;\n"
 		"      default C4:1000:0.8, held for half its length; 'note off'\n"
 		"  'loop N' plays the last signal or note N times (0: until\n"
@@ -159,10 +162,14 @@ static void input_command(Engine* e, const std::string& line) {
 
 	// The command and arguments split at spaces
 	std::vector<std::string> w;
+	std::vector<size_t> at; // where each starts in line
 	for (size_t i = 0; i < line.size();) {
 		const size_t sp = line.find(' ', i);
 		const size_t end = sp == std::string::npos ? line.size() : sp;
-		if (end > i) w.push_back(line.substr(i, end - i));
+		if (end > i) {
+			w.push_back(line.substr(i, end - i));
+			at.push_back(i);
+		}
 		i = end + 1;
 	}
 
@@ -173,25 +180,34 @@ static void input_command(Engine* e, const std::string& line) {
 			return;
 		}
 
+		// The spec is the rest of the line: a file path may hold spaces
 		Engine::Target t = Engine::MAIN;
-		size_t a = 1;
-
+		std::string spec = line.substr(at[1]);
 		if (w[1] == "main" || w[1] == "side") {
 			t = w[1] == "main" ? Engine::MAIN : Engine::SIDE;
-			a = 2;
+			spec = w.size() > 2 ? line.substr(at[2]) : "";
 		}
+		while (!spec.empty() && spec.back() == ' ')
+			spec.pop_back();
+		if (spec.size() >= 2 && spec.front() == '"' && spec.back() == '"')
+			spec = spec.substr(1, spec.size() - 2);
 
-		if (w.size() != a + 1) {
-			rv_host_log("usage: signal [main|side] SPEC (see --help)");
+		if (spec.empty()) {
+			rv_host_log("usage: signal [main|side] SPEC|FILE.wav (see --help)");
 			return;
 		}
 
-		if (w[a] == "silence") {
+		if (spec == "silence") {
 			e->play(t, nullptr);
 			return;
 		}
 
-		if (auto c = make_signal(w[a], e->sample_rate(), &err))
+		// Anything but a basic signal is a file (C:\x.wav has a colon too)
+		const std::string kind = spec.substr(0, spec.find(':'));
+		const bool basic =
+			kind == "sine" || kind == "impulse" || kind == "noise";
+		if (auto c = basic ? audio::make_signal(spec, e->sample_rate(), &err)
+						   : audio::load_wav(spec, e->sample_rate(), &err))
 			e->play(t, std::move(c));
 		else
 			rv_host_log("%s", err.c_str());
@@ -207,7 +223,7 @@ static void input_command(Engine* e, const std::string& line) {
 			return;
 		}
 
-		if (auto c = make_note(w[1], e->sample_rate(), &err))
+		if (auto c = audio::make_note(w[1], e->sample_rate(), &err))
 			e->play(Engine::NOTE, std::move(c));
 
 		else

@@ -4,6 +4,7 @@ target_sources(reverb-minihost PRIVATE
     clip.hpp
     clock.cpp
     stream.cpp
+    wav.cpp
 )
 
 # Per-OS audio device

@@ -9,9 +9,6 @@ namespace rv::host::audio {
 
 namespace {
 
-constexpr double TWO_PI = 6.283185307179586;
-constexpr double MAX_DURATION = 60000;
-
 /// @p s split at each ':'
 std::vector<std::string> fields(const std::string& s) {
 	std::vector<std::string> out(1);
