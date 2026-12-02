@@ -54,7 +54,7 @@ std::string narrow(const wchar_t* w) {
 	const int n =
 		WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
 	if (n <= 1) return {};
-	std::string s(size_t(n), '\0');
+	std::string s(size_t(n - 1), '\0');
 	WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
 	return s;
 }
