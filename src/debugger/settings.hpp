@@ -16,7 +16,7 @@ namespace rv::debug {
 struct host_settings_t {
 	int format = -1; ///< An Interface, or -1 for the best detected one
 	int class_index = 0;
-	int sample_rate = 48000;
+	int sample_rate = 0; ///< 0: the audio device's (else 48000)
 	int block_size = 512;
 	qstring signal = "sine"; ///< sine, impulse, noise or silence
 	bool notes = true;
@@ -25,6 +25,7 @@ struct host_settings_t {
 	bool realtime = true;
 	bool process = true;
 	bool gui = true; ///< Open the plugin's editor at start (else --no-gui)
+	bool audio = true; ///< Play the output on the device (else --no-audio)
 	qstring extra;		///< Appended to the arguments as typed
 	qstring state_file; ///< Loaded after init (--state); empty for none
 

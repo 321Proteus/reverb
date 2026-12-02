@@ -12,6 +12,7 @@
 #include "mh_blocks_svg_embed.h"
 #include "mh_gui_svg_embed.h"
 #include "mh_info_svg_embed.h"
+#include "mh_mute_svg_embed.h"
 #include "mh_pause_svg_embed.h"
 #include "mh_play_svg_embed.h"
 #include "mh_quit_svg_embed.h"
@@ -74,7 +75,8 @@ struct typed_ah_t : public command_ah_t {
 		static qstring last = "info";
 		qstring cmd = last;
 		if (!ask_str(&cmd, HIST_CMD,
-				"Minihost command (info, play, pause, blocks N, gui, quit)"))
+				"Minihost command (info, play, pause, blocks N, gui, mute, "
+				"volume dB, quit)"))
 			return 0;
 		cmd.trim2();
 		if (cmd.empty()) return 0;
@@ -113,7 +115,7 @@ bool edit_settings() {
 	sval_t cls = s.class_index, rate = s.sample_rate, block = s.block_size;
 	ushort checks = (s.notes ? 1 : 0) | (s.paused ? 2 : 0) | (s.step ? 16 : 0) |
 					(s.realtime ? 4 : 0) | (s.process ? 8 : 0);
-	ushort editor = s.gui ? 1 : 0;
+	ushort output = (s.gui ? 1 : 0) | (s.audio ? 2 : 0);
 	qstring extra = s.extra, state = s.state_file;
 	qstring rminihost = s.remote_minihost, rplugin = s.remote_plugin;
 	sval_t rport = s.remote_port;
@@ -128,7 +130,8 @@ bool edit_settings() {
 		"<#The class or plugin of a module with several#"
 		"Plugin ~i~ndex        :D:8:12::>\n"
 		"\n"
-		"<Sample ~r~ate (Hz)    :D:8:12::>\n"
+		"<#0 for the audio device's rate (48000 without a device)#"
+		"Sample ~r~ate (Hz)    :D:8:12::>\n"
 		"<~B~lock size (frames) :D:8:12::>\n"
 		"<Input ~s~ignal        :b:0:12::>\n"
 		"\n"
@@ -141,7 +144,10 @@ bool edit_settings() {
 		"phases:C>>\n"
 		"\n"
 		"<#Opened once processing runs; Show plugin GUI opens it later#"
-		"Editor#The plugin's own window#Show the plugin's ~G~UI:C>>\n"
+		"Output#The plugin's own window, and its sound#Show the plugin's "
+		"~G~UI:C>\n"
+		"<#The main output on the default audio device, at -12 dB; Mute "
+		"audio silences it#Play a~u~dio:C>>\n"
 		"\n"
 		"<#A state blob, loaded after init and before activation (on the "
 		"target for a remote debugger)#"
@@ -161,15 +167,15 @@ bool edit_settings() {
 	for (;;) {
 
 		if (ask_form(form, &formats, &format_sel, &cls, &rate, &block, &signals,
-				&signal_sel, &checks, &editor, &state, &extra, &rminihost,
+				&signal_sel, &checks, &output, &state, &extra, &rminihost,
 				&rplugin, &rport) != 1)
 			return false;
 
-		if (cls < 0 || rate < 1000 || rate > 768000 || block < 1 ||
-			block > 65536 || rport < 1 || rport > 65535) {
+		if (cls < 0 || (rate != 0 && (rate < 1000 || rate > 768000)) ||
+			block < 1 || block > 65536 || rport < 1 || rport > 65535) {
 			warning("Expected a plugin index from 0, a sample rate of 1000 to "
 					"768000 Hz, a block size of 1 to 65536 frames and a port "
-					"of 1 to 65535");
+					"of 1 to 65535 (a sample rate of 0 is the audio device's)");
 			continue;
 		}
 
@@ -186,7 +192,8 @@ bool edit_settings() {
 	s.realtime = (checks & 4) != 0;
 	s.process = (checks & 8) != 0;
 	s.step = (checks & 16) != 0;
-	s.gui = (editor & 1) != 0;
+	s.gui = (output & 1) != 0;
+	s.audio = (output & 2) != 0;
 	s.extra = extra;
 	s.extra.trim2();
 	s.state_file = state;
@@ -216,7 +223,7 @@ struct settings_ah_t : public action_handler_t {
 
 command_ah_t g_params("params"), g_next("next"), g_play("play"),
 	g_pause("pause"), g_info("info"), g_quit("quit"), g_gui("gui"),
-	g_gui_close("gui close");
+	g_gui_close("gui close"), g_mute("mute toggle");
 blocks_ah_t g_blocks;
 typed_ah_t g_typed;
 settings_ah_t g_settings;
@@ -246,6 +253,8 @@ control_t g_controls[] = {
 	{ "reverb:mh_gui", "Show plugin GUI",
 		"Open the plugin's editor in a window of its own", &g_gui,
 		RV_MH_GUI_SVG, true, true, -1 },
+	{ "reverb:mh_mute", "Mute audio", "Mute or unmute the audio output",
+		&g_mute, RV_MH_MUTE_SVG, true, true, -1 },
 	{ "reverb:mh_quit", "Quit", "Unload the plugin and end the minihost",
 		&g_quit, RV_MH_QUIT_SVG, true, true, -1 },
 	{ "reverb:mh_gui_close", "Close plugin GUI", "Close the plugin's editor",

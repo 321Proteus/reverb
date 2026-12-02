@@ -60,8 +60,12 @@ public:
 	/// True while blocks are being run
 	bool busy() const { return budget_ != 0; }
 
-	/// Logs the state, blocks run and the recent output peak
+	/// Logs the state, blocks run, the recent output peak and the audio
+	/// output
 	void describe() const;
+
+	/// The audio output's volume and mute; null when not in real time
+	audio::Stream* stream() { return stream_.get(); }
 
 private:
 	void thread_main();
@@ -75,6 +79,7 @@ private:
 	EngineOptions opts_;
 	std::unique_ptr<audio::Stream> stream_; ///< Null when not realtime
 	std::unique_ptr<audio::Output> output_;
+	std::string output_name_; ///< For describe()
 	std::thread thread_;
 	bool active_ = false;
 

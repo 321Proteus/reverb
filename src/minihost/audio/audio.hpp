@@ -44,6 +44,11 @@ public:
 	 */
 	uint32_t write(const float* left, const float* right, uint32_t frames);
 
+	/** @brief Whether the writer is running blocks: the reader running dry
+	 * counts as an underrun only then (not while paused)
+	 */
+	void set_flowing(bool f) { flowing_ = f; }
+
 	/**
 	 * @brief Fills @p frames interleaved frames of @p channels channels (the
 	 * first two get left and right, the rest silence) with the queued audio,
@@ -58,6 +63,7 @@ public:
 	double volume_db() const { return volume_db_; }
 	void set_muted(bool m) { muted_ = m; }
 	bool muted() const { return muted_; }
+	uint64_t underruns() const { return underruns_; }
 
 private:
 	double rate_;
@@ -68,11 +74,14 @@ private:
 	std::atomic<double> volume_db_{ DEFAULT_VOLUME };
 	std::atomic<float> target_gain_{ 0.f };
 	std::atomic<bool> muted_{ false };
+	std::atomic<bool> flowing_{ false };
+	std::atomic<uint64_t> underruns_{ 0 };
 
 	// The reader's own state
 	float gain_ = 0.f;	 ///< Smoothed toward target_gain_
 	float fade_ = 0.f;	 ///< 0..1: back in after missing frames
 	float last_[2] = {}; ///< The last frame played, decayed when missing
+	bool dry_ = false;	 ///< The last read ran out of frames
 	float fade_step_, decay_, smooth_;
 };
 

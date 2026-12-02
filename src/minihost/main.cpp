@@ -101,8 +101,36 @@ static void usage(const char* argv0) {
 		"Ctrl-C),\n"
 		"  'params [part of a name]', 'set <index|#id|name> <0..1>',\n"
 		"  'save FILE' and 'load FILE' (the state blob),\n"
-		"  'gui' and 'gui close' (the plugin's editor).\n",
+		"  'gui' and 'gui close' (the plugin's editor),\n"
+		"  'mute', 'unmute' and 'volume [dB]' (the audio output, -90 to 0).\n",
 		argv0);
+}
+
+/** @brief mute, unmute, mute toggle and volume */
+static void audio_command(Engine* e, const std::string& line) {
+	audio::Stream* s = e ? e->stream() : nullptr;
+	if (!s) {
+		rv_host_log("no audio output (not processing in real time)");
+		return;
+	}
+
+	if (line == "mute" || line == "unmute" || line == "mute toggle") {
+		const bool m = line == "mute toggle" ? !s->muted() : line == "mute";
+		s->set_muted(m);
+		rv_host_log("audio output %s", m ? "muted" : "unmuted");
+		return;
+	}
+
+	if (line.size() > 7) {
+		char* end = nullptr;
+		const double db = std::strtod(line.c_str() + 7, &end);
+		if (end == line.c_str() + 7 || *end != 0) {
+			rv_host_log("usage: volume [dB], -90 to 0");
+			return;
+		}
+		s->set_volume_db(db);
+	}
+	rv_host_log("volume %g dB%s", s->volume_db(), s->muted() ? ", muted" : "");
 }
 
 /**
@@ -167,6 +195,10 @@ static void handle_command(const std::string& line) {
 				load_state_file(h, path);
 		});
 
+	} else if (line == "mute" || line == "unmute" || line == "mute toggle" ||
+			   line == "volume" || line.rfind("volume ", 0) == 0) {
+		audio_command(e, line);
+
 	} else if (line == "gui" || line == "gui open") {
 		post_task([](PluginHost& h) { open_editor_window(h, g_title); });
 
@@ -180,7 +212,8 @@ static void handle_command(const std::string& line) {
 
 	} else if (!line.empty())
 		rv_host_log("unknown command '%s'; commands: info, next, run, play, "
-					"params, set, save, load, gui, quit%s",
+					"params, set, save, load, gui, mute, unmute, volume, "
+					"quit%s",
 			line.c_str(), e ? ", pause, blocks N" : "");
 }
 

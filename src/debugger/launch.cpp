@@ -219,6 +219,7 @@ static qstring settings_args(const host_settings_t& s, Interface format) {
 	if (!s.realtime) a += " --fast";
 	if (!s.process) a += " --no-process";
 	if (!s.gui) a += " --no-gui";
+	if (!s.audio) a += " --no-audio";
 	if (!s.state_file.empty())
 		a.cat_sprnt(" --state \"%s\"", s.state_file.c_str());
 	if (!s.extra.empty()) a.cat_sprnt(" %s", s.extra.c_str());

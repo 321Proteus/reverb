@@ -104,11 +104,13 @@ bool Engine::start() {
 		if (opts_.audio) output_ = audio::open_device(*stream_, &why);
 		if (!output_) {
 			output_ = audio::open_clock(*stream_, s.block_size);
-			rv_host_log(
-				"audio output: none (%s), paced by the clock", why.c_str());
-		} else
-			rv_host_log("audio output: %s, at %.0f dB",
-				output_->describe().c_str(), stream_->volume_db());
+			output_name_ = "none (" + why + "), paced by the clock";
+			rv_host_log("audio output: %s", output_name_.c_str());
+		} else {
+			output_name_ = output_->describe();
+			rv_host_log("audio output: %s, at %.0f dB", output_name_.c_str(),
+				stream_->volume_db());
+		}
 	}
 
 	quit_ = false;
@@ -155,6 +157,15 @@ void Engine::describe() const {
 
 	rv_host_log("engine %s, %llu blocks run, output peak %.1f dBFS", state,
 		(unsigned long long)blocks_.load(), to_db(peak_.load()));
+
+	if (!stream_) rv_host_log("audio output: none (not in real time)");
+	else if (!output_->audible())
+		rv_host_log("audio output: %s", output_name_.c_str());
+	else
+		rv_host_log("audio output: %s, %g dB%s, %llu underruns",
+			output_name_.c_str(), stream_->volume_db(),
+			stream_->muted() ? ", muted" : "",
+			(unsigned long long)stream_->underruns());
 }
 
 void Engine::make_block(
@@ -223,6 +234,7 @@ void Engine::thread_main() {
 	while (!quit_) {
 		const int64_t b = budget_;
 		if (b == 0) {
+			if (stream_) stream_->set_flowing(false);
 			std::this_thread::sleep_for(std::chrono::milliseconds(10));
 			continue;
 		}
@@ -255,6 +267,7 @@ void Engine::thread_main() {
 				(unsigned long long)blocks_.load());
 			log_bad = true;
 		}
+		if (stream_) stream_->set_flowing(true);
 
 		pos += s.block_size;
 		blocks_++;

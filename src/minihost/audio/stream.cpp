@@ -52,6 +52,10 @@ void Stream::read(float* out, uint32_t frames, uint32_t channels) {
 	const uint32_t n = uint32_t(std::min<uint64_t>(avail, frames));
 	const float target = muted_ ? 0.f : target_gain_.load();
 
+	// Once per dry spell
+	if (n < frames && !dry_ && flowing_) underruns_++;
+	dry_ = n < frames;
+
 	for (uint32_t i = 0; i < frames; i++, out += channels) {
 		float l, rr;
 
