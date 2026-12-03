@@ -12,7 +12,7 @@
 #include "decomp/analysis.hpp"
 #include "decomp/fields.hpp"
 #include "decomp/stores.hpp"
-#include "ui/report.hpp"
+#include "ui/views/report.hpp"
 #include "vst2.hpp"
 #include <algorithm>
 #include <cstring>

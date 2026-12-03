@@ -7,7 +7,7 @@
 #include "db/read.hpp"
 #include "debugger/breakpoint.hpp"
 #include "layout.hpp"
-#include "ui/progress.hpp"
+#include "ui/widgets/progress.hpp"
 #include <bytes.hpp>
 #include <funcs.hpp>
 #include <name.hpp>

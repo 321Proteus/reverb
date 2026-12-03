@@ -2,7 +2,7 @@
  * @file scan.cpp
  * @brief VST2 scan.
  */
-#include "ui/progress.hpp"
+#include "ui/widgets/progress.hpp"
 #include "core/log.hpp"
 #include "opcode.hpp"
 #include "db/names.hpp"
@@ -27,7 +27,7 @@
 #include <ua.hpp>
 #include "db/func_iter.hpp"
 #include "db/types.hpp"
-#include "ui/report.hpp"
+#include "ui/views/report.hpp"
 
 /**
  * @brief Calls @p data(ea) for every aligned occurrence of @p x in data, and

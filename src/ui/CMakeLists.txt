@@ -1,16 +1,23 @@
 target_sources(reverb PRIVATE
-    graph_view.cpp
-    graph_view.hpp
-    panel.cpp
-    panel.hpp
-    progress.cpp
-    progress.hpp
-    report.cpp
-    report.hpp
-    signal_view.cpp
-    signal_view.hpp
-    tree.cpp
-    tree.hpp
+    # The IDA views
+    views/panel.cpp
+    views/panel.hpp
+    views/report.cpp
+    views/report.hpp
+    views/signal_view.cpp
+    views/signal_view.hpp
+
+    # The components used by the views
+    widgets/graph_view.cpp
+    widgets/graph_view.hpp
+    widgets/progress.cpp
+    widgets/progress.hpp
+    widgets/tree.cpp
+    widgets/tree.hpp
+
+    # Opens the controller
+    controller/controller.cpp
+    controller/controller.hpp
 )
 
 # The panel icon, as RV_LOGO_SVG in logo_svg_embed.h

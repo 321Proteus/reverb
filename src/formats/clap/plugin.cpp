@@ -16,7 +16,7 @@
 #include "decomp/fields.hpp"
 #include "decomp/stores.hpp"
 #include "patterns/id_returns.hpp"
-#include "ui/report.hpp"
+#include "ui/views/report.hpp"
 #include <algorithm>
 #include <map>
 #include <name.hpp>

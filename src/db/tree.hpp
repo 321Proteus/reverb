@@ -4,7 +4,7 @@
  * @file tree.hpp
  * @brief Trees of the views stored in the database.
  */
-#include "ui/tree.hpp"
+#include "ui/widgets/tree.hpp"
 #include <vector>
 
 namespace rv {

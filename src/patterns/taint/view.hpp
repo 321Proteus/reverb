@@ -6,8 +6,8 @@
  */
 #include "engine.hpp"
 #include "taint.hpp"
-#include "ui/graph_view.hpp"
-#include "ui/tree.hpp"
+#include "ui/widgets/graph_view.hpp"
+#include "ui/widgets/tree.hpp"
 #include <vector>
 
 namespace rv::taint {

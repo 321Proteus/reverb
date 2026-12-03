@@ -2,7 +2,7 @@
 #include "core/log.hpp"
 #include "formats/format.hpp"
 #include "frameworks/framework.hpp"
-#include "ui/report.hpp"
+#include "ui/views/report.hpp"
 #include <dbg.hpp>
 #include <funcs.hpp>
 #include <name.hpp>

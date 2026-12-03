@@ -15,7 +15,7 @@
 #include "debugger/breakpoint.hpp"
 #include "decomp/analysis.hpp"
 #include "decomp/call.hpp"
-#include "ui/report.hpp"
+#include "ui/views/report.hpp"
 #include <bytes.hpp>
 #include <cstring>
 #include <map>

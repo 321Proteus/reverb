@@ -7,7 +7,7 @@
 #include "hexrays.hpp"
 #include "layout.hpp"
 #include "core/log.hpp"
-#include "ui/progress.hpp"
+#include "ui/widgets/progress.hpp"
 #include "decomp/analysis.hpp"
 #include <funcs.hpp>
 #include <map>

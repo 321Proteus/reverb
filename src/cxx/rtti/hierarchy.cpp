@@ -1,6 +1,6 @@
 #include "hierarchy.hpp"
 #include "core/log.hpp"
-#include "ui/progress.hpp"
+#include "ui/widgets/progress.hpp"
 #include <set>
 
 namespace rv::rtti {

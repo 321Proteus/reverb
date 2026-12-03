@@ -8,8 +8,8 @@
  * Like IDA's text and graph views, a right-click switches between the two;
  * the choice is remembered.
  */
-#include "graph_view.hpp"
-#include "tree.hpp"
+#include "ui/widgets/graph_view.hpp"
+#include "ui/widgets/tree.hpp"
 #include <vector>
 
 namespace rv::signal_view {

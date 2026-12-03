@@ -2,9 +2,9 @@
 #include "annotate.hpp"
 #include "engine.hpp"
 #include "view.hpp"
-#include "ui/signal_view.hpp"
+#include "ui/views/signal_view.hpp"
 #include "core/log.hpp"
-#include "ui/progress.hpp"
+#include "ui/widgets/progress.hpp"
 #include "decomp/analysis.hpp"
 #include <algorithm>
 #include <name.hpp>

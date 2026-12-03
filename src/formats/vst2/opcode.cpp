@@ -3,7 +3,7 @@
  * @brief VST2 dispatcher opcode analysis.
  */
 #include "opcode.hpp"
-#include "ui/report.hpp"
+#include "ui/views/report.hpp"
 #include "core/log.hpp"
 #include "db/segments.hpp"
 #include "decomp/ctree.hpp"

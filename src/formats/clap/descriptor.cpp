@@ -12,7 +12,7 @@
 #include "decomp/stores.hpp"
 #include "db/func_iter.hpp"
 #include "db/members.hpp"
-#include "ui/report.hpp"
+#include "ui/views/report.hpp"
 #include <functional>
 #include <map>
 #include <name.hpp>

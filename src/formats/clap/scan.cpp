@@ -11,7 +11,7 @@
 #include "decomp/analysis.hpp"
 #include "decomp/returns.hpp"
 #include "db/members.hpp"
-#include "ui/report.hpp"
+#include "ui/views/report.hpp"
 #include <bytes.hpp>
 #include <cstddef>
 #include <name.hpp>
