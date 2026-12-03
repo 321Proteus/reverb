@@ -73,9 +73,30 @@ int32_t HostIdentity::vst2_version() const {
 	return v;
 }
 
+std::string& HostIdentity::operator[](spoof::Field f) {
+	switch (f) {
+	case spoof::NAME:	 return name;
+	case spoof::VENDOR:	 return vendor;
+	case spoof::VERSION: return version;
+	default:			 return executable;
+	}
+}
+
 bool HostIdentity::spoofed() const {
-	const HostIdentity def;
-	return name != def.name || vendor != def.vendor || version != def.version;
+	for (int f = 0; f < spoof::COUNT; f++) {
+		const auto field = spoof::Field(f);
+		const char* own = spoof::FIELDS[f].fallback;
+		if (field == spoof::EXECUTABLE) {
+			// Any path, as long as the file is still named after the minihost
+			const size_t sep = executable.find_last_of("/\\");
+			if (!executable.empty() &&
+				executable.find(own, sep == std::string::npos ? 0 : sep) ==
+					std::string::npos)
+				return true;
+		} else if ((*this)[field] != own)
+			return true;
+	}
+	return false;
 }
 
 // Step mode

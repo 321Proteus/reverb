@@ -26,7 +26,15 @@ enum : nodeidx_t { // altvals; supstrs share the indices
 	SET_HOST_NAME,	  // supstr
 	SET_HOST_VENDOR,  // supstr
 	SET_HOST_VERSION, // supstr
+	SET_HOST_EXE,	  // supstr
+	SET_LAST_APP,	  // supstr, what configure_minihost() last set
 };
+
+// Where each host identity value is kept
+static const nodeidx_t kIdentityIdx[] = { SET_HOST_NAME, SET_HOST_VENDOR,
+	SET_HOST_VERSION, SET_HOST_EXE };
+static_assert(qnumber(kIdentityIdx) == spoof::COUNT,
+	"a netnode index for each host identity value");
 
 enum : nodeidx_t {
 	FLAG_NOTES = 1, // unused
@@ -60,9 +68,8 @@ host_settings_t load_settings() {
 	n.supstr(&s.remote_minihost, SET_REMOTE_MINIHOST);
 	n.supstr(&s.remote_plugin, SET_REMOTE_PLUGIN);
 	n.supstr(&s.state_file, SET_STATE);
-	n.supstr(&s.host_name, SET_HOST_NAME);
-	n.supstr(&s.host_vendor, SET_HOST_VENDOR);
-	n.supstr(&s.host_version, SET_HOST_VERSION);
+	for (int f = 0; f < spoof::COUNT; f++)
+		n.supstr(&s.identity[f], kIdentityIdx[f]);
 	if (const nodeidx_t port = n.altval(SET_REMOTE_PORT)) // 0 before it existed
 		s.remote_port = int(port);
 	return s;
@@ -82,11 +89,22 @@ void save_settings(const host_settings_t& s) {
 	n.supset(SET_REMOTE_MINIHOST, s.remote_minihost.c_str());
 	n.supset(SET_REMOTE_PLUGIN, s.remote_plugin.c_str());
 	n.supset(SET_STATE, s.state_file.c_str());
-	n.supset(SET_HOST_NAME, s.host_name.c_str());
-	n.supset(SET_HOST_VENDOR, s.host_vendor.c_str());
-	n.supset(SET_HOST_VERSION, s.host_version.c_str());
+	for (int f = 0; f < spoof::COUNT; f++)
+		n.supset(kIdentityIdx[f], s.identity[f].c_str());
 	n.altset(SET_REMOTE_PORT, nodeidx_t(s.remote_port));
 	n.altset(SET_SAVED, 1);
+}
+
+qstring last_minihost_app() {
+	netnode n(kSettingsNode);
+	qstring app;
+	if (n != BADNODE) n.supstr(&app, SET_LAST_APP);
+	return app;
+}
+
+void set_last_minihost_app(const qstring& app) {
+	netnode n(kSettingsNode, 0, true);
+	n.supset(SET_LAST_APP, app.c_str());
 }
 
 qstring channel_token() {

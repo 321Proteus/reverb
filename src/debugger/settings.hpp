@@ -1,4 +1,5 @@
 #pragma once
+#include "core/identity.hpp"
 #include <pro.h>
 
 /**
@@ -27,10 +28,9 @@ struct host_settings_t {
 	qstring extra;		///< Appended to the arguments as typed
 	qstring state_file; ///< Loaded after init (--state); empty for none
 
-	// Custom (sppofed) host identity, empty for the minihost's own
-	qstring host_name;	  ///< --host-name
-	qstring host_vendor;  ///< --host-vendor
-	qstring host_version; ///< --host-version
+	/// The host identity shown to the plugin (core/identity.hpp), empty
+	/// for the minihost's own
+	qstring identity[spoof::COUNT];
 
 	// With a remote debugger: the target's paths, and the minihost's port
 	qstring remote_minihost; ///< Empty: next to the plugin's bundle
@@ -43,6 +43,13 @@ host_settings_t load_settings();
 
 /** @brief Stores @p s in the database */
 void save_settings(const host_settings_t& s);
+
+/**
+ * @brief The application REverb last set in the process options, kept in the
+ * database: a spoofed executable isn't named after the minihost
+ */
+qstring last_minihost_app();
+void set_last_minihost_app(const qstring& app);
 
 /**
  * @brief What the plugin says first when it connects to a remote minihost,

@@ -1,4 +1,5 @@
 #pragma once
+#include "core/identity.hpp"
 #include "core/reverb.hpp"
 #include "platform.hpp"
 #include <cstdint>
@@ -171,13 +172,20 @@ void report_edit(Edit what, uint32_t id);
  * --host-vendor, --host-version)
  */
 struct HostIdentity {
-	std::string name = "reverb-minihost";
-	std::string vendor = "REverb";
-	std::string version = "1.0"; ///< Dotted, as CLAP has it
+	std::string name = spoof::FIELDS[spoof::NAME].fallback;
+	std::string vendor = spoof::FIELDS[spoof::VENDOR].fallback;
+	std::string version = spoof::FIELDS[spoof::VERSION].fallback;
+	std::string executable; ///< Set at start (executable_path())
+
+	/// The member of @p f
+	std::string& operator[](spoof::Field f);
+	const std::string& operator[](spoof::Field f) const {
+		return const_cast<HostIdentity&>(*this)[f];
+	}
 
 	/// version as VST2 audioMasterGetVendorVersion: 12.1.5 -> 12150
 	int32_t vst2_version() const;
-	/// Whether any differs from the defaults
+	/// Whether any differs from the minihost's own
 	bool spoofed() const;
 };
 

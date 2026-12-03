@@ -113,11 +113,21 @@ static void usage(const char* argv0) {
 		"  --state FILE     load the plugin's state from FILE after init\n"
 		"  --no-gui         don't open the plugin's editor ('gui' still does)\n"
 		"\n"
-		"The host data to show to the plugin:\n"
-		"  --host-name S    default reverb-minihost\n"
-		"  --host-vendor S  default REverb\n"
-		"  --host-version V default 1.0 (VST2 gets 1000 for 1.0, 12150 for "
-		"12.1.5)\n"
+		"The host data to show to the plugin:\n",
+		argv0);
+
+	for (const spoof::field_t& f : spoof::FIELDS) {
+		if (f.flag == nullptr) continue; // IDA's: a link to the minihost
+		char opt[32];
+		std::snprintf(opt, sizeof(opt), "%s %s", f.flag, f.arg);
+		std::printf("  %-16s default %s\n", opt, f.fallback);
+	}
+	std::printf(
+		"  (VST2 gets 1000 for version 1.0, 12150 for 12.1.5; plugins "
+		"that read\n"
+		"  the executable's path see the one it was started by: run "
+		"it through\n"
+		"  a link, hard on Linux, to change that)\n"
 		"\n"
 		"  --connect A  connect to the REverb plugin at A (127.0.0.1:port):\n"
 		"               the log goes to IDA, and IDA can send commands\n"
@@ -149,8 +159,21 @@ static void usage(const char* argv0) {
 		"      default C4:1000:0.8, held for half its length; 'note off'\n"
 		"  'loop N' plays the last signal or note N times (0: until\n"
 		"      'endloop'); 'endloop' ends loops after their current pass\n"
-		"  'signal' alone shows what plays (as 'info' does).\n",
-		argv0);
+		"  'signal' alone shows what plays (as 'info' does).\n");
+}
+
+/** @brief Sets the host identity value @p a names; false if none does */
+static bool identity_arg(const std::string& a, const char* value) {
+	for (int f = 0; f < spoof::COUNT; f++) {
+		const char* flag = spoof::FIELDS[f].flag;
+
+		if (flag != nullptr && a == flag) {
+			identity()[spoof::Field(f)] = value;
+			return true;
+		}
+	}
+
+	return false;
 }
 
 /** @brief mute, unmute, mute toggle and volume */
@@ -474,14 +497,8 @@ int main(int argc, char** argv) {
 		else if (a == "--state" && i + 1 < argc)
 			state_file = argv[++i];
 
-		else if (a == "--host-name" && i + 1 < argc)
-			identity().name = argv[++i];
-
-		else if (a == "--host-vendor" && i + 1 < argc)
-			identity().vendor = argv[++i];
-
-		else if (a == "--host-version" && i + 1 < argc)
-			identity().version = argv[++i];
+		else if (i + 1 < argc && identity_arg(a, argv[i + 1]))
+			i++;
 
 		else if (!a.empty() && a[0] != '-' && path.empty())
 			path = a;
@@ -527,10 +544,12 @@ int main(int argc, char** argv) {
 	if (opts.bundle_path != opts.binary_path)
 		rv_host_log("bundle: %s", opts.bundle_path.c_str());
 
+	identity().executable = executable_path();
 	if (identity().spoofed())
-		rv_host_log("host identity: \"%s\" by \"%s\", version %s",
+		rv_host_log("host identity: \"%s\" by \"%s\", version %s, running as "
+					"%s",
 			identity().name.c_str(), identity().vendor.c_str(),
-			identity().version.c_str());
+			identity().version.c_str(), identity().executable.c_str());
 
 	{
 		const size_t sep = opts.bundle_path.find_last_of("/\\");

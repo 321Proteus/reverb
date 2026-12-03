@@ -38,6 +38,15 @@ bool reconfigure_minihost(bool keep = false);
  */
 bool plugin_dir(qstring* out);
 
+/**
+ * @brief Checks the Executable path of the host identity settings: relative,
+ * staying under reverb/hosts
+ *
+ * @param out the path with '/' separators (".exe" added for a PE database)
+ * @param why what's wrong with it, when it isn't accepted
+ */
+bool spoof_relpath(const qstring& typed, qstring* out, qstring* why);
+
 /** @brief The hostable formats configure_minihost() last saw, best first */
 std::vector<Interface> hostable_formats();
 

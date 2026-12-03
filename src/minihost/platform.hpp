@@ -37,6 +37,13 @@ std::string bundle_root(const std::string& path);
  */
 void pump_main_thread(int ms);
 
+/**
+ * @brief The minihost's own executable as the OS reports it to plugins: on
+ * macOS and Windows the path it was started by (a link's), on Linux the
+ * resolved one (so a hard link, not a symlink)
+ */
+std::string executable_path();
+
 /** @brief CFBundleRef of a bundle directory (macOS), nullptr elsewhere */
 void* create_bundle_ref(const std::string& bundle_path);
 void release_bundle_ref(void* ref);
