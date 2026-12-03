@@ -28,6 +28,9 @@ const rv_qt_host_t* g_host = nullptr;
 
 // A held key's max longest clip
 constexpr int MAX_DURATION = 60000;
+/// How many ms a key plays at least: a tap and release would otherwise
+/// reach the engine in one block, and the release would cancel the press
+constexpr int MIN_HOLD = 100;
 
 const char* const kWaves[] = { "sine", "impulse", "noise" };
 const char* const kBuses[] = { "main", "side" };
@@ -229,6 +232,9 @@ private:
 	Playing playing_[2];
 	int sent_mode_ = NOTE; ///< What the held key started
 	bool sent_side_ = false;
+	QElapsedTimer held_;	   ///< Since the last press
+	int presses_ = 0;		   ///< Counts the presses, late release checks it
+	bool release_due_ = false; ///< A release waits for MIN_HOLD
 
 	void show_mode() {
 		const int mode = g_set.mode;
@@ -271,6 +277,13 @@ private:
 	}
 
 	void press(int key) {
+		if (release_due_ &&
+			(sent_mode_ != g_set.mode || sent_side_ != g_set.side))
+			send_release();
+		release_due_ = false;
+		presses_++;
+		held_.start();
+
 		sent_mode_ = g_set.mode;
 		sent_side_ = g_set.side;
 		const QString len = QString::number(MAX_DURATION);
@@ -294,6 +307,22 @@ private:
 	}
 
 	void release() {
+		const qint64 left = MIN_HOLD - held_.elapsed();
+		if (left <= 0) {
+			send_release();
+			return;
+		}
+
+		release_due_ = true;
+		const int press = presses_;
+		QTimer::singleShot(int(left), this, [this, press] {
+			if (press != presses_ || !release_due_) return; // pressed again
+			release_due_ = false;
+			send_release();
+		});
+	}
+
+	void send_release() {
 		if (sent_mode_ == NOTE) send("note off");
 		else
 			send(QString("signal %1 silence").arg(kBuses[sent_side_ ? 1 : 0]));

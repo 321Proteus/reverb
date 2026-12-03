@@ -105,24 +105,52 @@ std::shared_ptr<const Clip> make_signal(
 	c->name = kind + ":" + format_num(ms) +
 			  (sine ? ":" + format_num(hz) : std::string()) + ":" +
 			  format_num(db);
-	c->left.assign(c->frames, 0.f);
+
+	constexpr double REPEAT_S = 1.0;
+	double play_hz = hz;
+	if (sine) {
+		const double cycles = std::max(1.0, std::round(hz * REPEAT_S));
+		const double n = std::round(cycles * sample_rate / hz);
+		if (n < c->frames) {
+			c->period = uint32_t(n);
+			play_hz = cycles * sample_rate / n;
+		}
+	} else if (kind == "noise") {
+		const uint32_t n = uint32_t(REPEAT_S * sample_rate);
+		if (n < c->frames) c->period = n;
+	}
+
+	c->left.assign(c->stored(), 0.f);
 
 	const float gain = float(std::pow(10.0, db / 20.0));
-	uint32_t noise = 0x67676767;
+	float* out = c->left.data();
+	const uint32_t count = c->stored();
 
-	for (uint32_t i = 0; i < c->frames; i++) {
-		float v = 0.f;
-		if (sine)
-			// the phase is wrapped so it stays precise in long clips
-			v = float(std::sin(TWO_PI * std::fmod(hz * i / sample_rate, 1.0)));
-		else if (kind == "impulse")
-			v = i == 0 ? 1.f : 0.f;
-		else {
-			noise ^= noise << 13, noise ^= noise >> 17, noise ^= noise << 5;
-			v = float(noise) / 4294967296.f * 2.f - 1.f;
+	if (sine) {
+
+		const double step = TWO_PI * play_hz / sample_rate;
+		const double cs = std::cos(step), sn = std::sin(step);
+		double re = 1.0, im = 0.0;
+		for (uint32_t i = 0; i < count; i++) {
+			if ((i & 4095) == 0) {
+				const double ph =
+					TWO_PI * std::fmod(play_hz * i / sample_rate, 1.0);
+				re = std::cos(ph);
+				im = std::sin(ph);
+			}
+			out[i] = gain * float(im);
+			const double next = re * cs - im * sn;
+			im = im * cs + re * sn;
+			re = next;
 		}
-
-		c->left[i] = gain * v;
+	} else if (kind == "impulse")
+		out[0] = gain;
+	else {
+		uint32_t noise = 0x67676767;
+		for (uint32_t i = 0; i < count; i++) {
+			noise ^= noise << 13, noise ^= noise >> 17, noise ^= noise << 5;
+			out[i] = gain * (float(noise) / 4294967296.f * 2.f - 1.f);
+		}
 	}
 	c->right = c->left;
 	return c;

@@ -19,12 +19,16 @@ constexpr double MAX_DURATION = 60000;
  * a note held for the first half of it
  */
 struct Clip {
-	std::string name;	///< The spec, with the defaults filled in
-	std::string source; ///< A clip's path as given, empty for others
-	uint32_t frames = 0;
+	std::string name;	 ///< The spec, with the defaults filled in
+	std::string source;	 ///< A clip's path as given, empty for others
+	uint32_t frames = 0; ///< How long it plays
 
-	// Audio: frames samples each
+	// Audio: frames samples each, or period samples repeated for frames
 	std::vector<float> left, right;
+	uint32_t period = 0; ///< 0 when the audio isn't repeated
+
+	// Frames stored
+	uint32_t stored() const { return period != 0 ? period : frames; }
 
 	// A note: on at frame 0, off at note_off
 	int16_t key = -1;

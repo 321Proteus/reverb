@@ -290,8 +290,15 @@ void Engine::render(Player& p, float* l, float* r, uint32_t frames,
 				p.sounding = false;
 			}
 		} else {
-			std::copy_n(c.left.data() + p.pos, n, l + i);
-			std::copy_n(c.right.data() + p.pos, n, r + i);
+			// A repeating clip wraps around its stored audio
+			const uint32_t len = c.stored();
+			for (uint32_t done = 0; done < n;) {
+				const uint32_t at = (p.pos + done) % len;
+				const uint32_t k = std::min(n - done, len - at);
+				std::copy_n(c.left.data() + at, k, l + i + done);
+				std::copy_n(c.right.data() + at, k, r + i + done);
+				done += k;
+			}
 		}
 
 		i += n;
