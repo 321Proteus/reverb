@@ -116,12 +116,14 @@ bool edit_settings() {
 					(s.process ? 4 : 0) | (s.step ? 8 : 0);
 	ushort output = (s.gui ? 1 : 0) | (s.audio ? 2 : 0);
 	qstring extra = s.extra, state = s.state_file;
-	qstring hname = s.host_name, hvendor = s.host_vendor,
-			hversion = s.host_version;
+	qstring id[spoof::COUNT];
+	for (int f = 0; f < spoof::COUNT; f++)
+		id[f] = s.identity[f];
 	qstring rminihost = s.remote_minihost, rplugin = s.remote_plugin;
 	sval_t rport = s.remote_port;
 
-	static const char form[] =
+	// Tabs: what runs, who the host says it is, and the remote target's
+	qstring form =
 		"REverb minihost settings\n"
 		"\n"
 		"\n"
@@ -153,31 +155,39 @@ bool edit_settings() {
 		"State to loa~d~       :q:1024:40::>\n"
 		"<#Passed as typed, before the plugin path#"
 		"~E~xtra arguments     :q:1024:40::>\n"
-		"\n"
+		"<=:General>\n"
 		"Who the host says it is to the plugin (empty for reverb-minihost)\n"
-		"<#VST2 product string, VST3 IHostApplication getName, "
-		"clap_host name#"
-		"Host na~m~e           :q:256:40::>\n"
-		"<#VST2 vendor string, clap_host vendor#"
-		"Host ~v~endor         :q:256:40::>\n"
-		"<#Dotted, e.g. 12.1.5 (VST2 gets it as 12150)#"
-		"Host version         :q:64:12::>\n"
-		"\n"
+		"\n";
+	for (const spoof::field_t& f : spoof::FIELDS) // a field each
+		form.cat_sprnt("<#%s#%-21s:q:%d:40::>\n", f.hint, f.label, f.max);
+	form +=
+		"<=:Host identity>\n"
 		"With a remote debugger, on the target machine\n"
+		"\n"
 		"<#Empty for the target OS's reverb-minihost next to the plugin "
 		"bundle#"
 		"Minihost p~a~th       :q:1024:40::>\n"
 		"<#Empty for the input file path of this database#"
 		"P~l~ugin path         :q:1024:40::>\n"
 		"<#The minihost listens there, and IDA connects to it#"
-		"~C~hannel port        :D:8:12::>\n";
+		"~C~hannel port        :D:8:12::>\n"
+		"<=:Remote target>>\n";
+	static_assert(spoof::COUNT == 4, "a form argument for each identity value");
 
 	for (;;) {
 
-		if (ask_form(form, &formats, &format_sel, &cls, &rate, &block, &checks,
-				&output, &state, &extra, &hname, &hvendor, &hversion,
-				&rminihost, &rplugin, &rport) != 1)
+		if (ask_form(form.c_str(), &formats, &format_sel, &cls, &rate, &block,
+				&checks, &output, &state, &extra, &id[0], &id[1], &id[2],
+				&id[3], &rminihost, &rplugin, &rport) != 1)
 			return false;
+
+		qstring rel, why;
+		id[spoof::EXECUTABLE].trim2();
+		if (!id[spoof::EXECUTABLE].empty() &&
+			!spoof_relpath(id[spoof::EXECUTABLE], &rel, &why)) {
+			warning("Executable path: %s", why.c_str());
+			continue;
+		}
 
 		if (cls < 0 || (rate != 0 && (rate < 1000 || rate > 768000)) ||
 			block < 1 || block > 65536 || rport < 1 || rport > 65535) {
@@ -204,12 +214,10 @@ bool edit_settings() {
 	s.extra.trim2();
 	s.state_file = state;
 	s.state_file.trim2();
-	s.host_name = hname;
-	s.host_name.trim2();
-	s.host_vendor = hvendor;
-	s.host_vendor.trim2();
-	s.host_version = hversion;
-	s.host_version.trim2();
+	for (int f = 0; f < spoof::COUNT; f++) {
+		s.identity[f] = id[f];
+		s.identity[f].trim2();
+	}
 
 	s.remote_minihost = rminihost;
 	s.remote_minihost.trim2();
