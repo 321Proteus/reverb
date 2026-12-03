@@ -137,9 +137,13 @@ Input commands play a clip once, and `loop` repeats it. Fields after a colon are
 
 The *Controller* (menu and toolbar) is a floating window with a piano, shown at the bottom right of the screenshot above. It's two octaves wide and shows more keys as the window grows, up to the 88 of a standard piano. A key plays while it's held, and dragging across keys plays each in turn. `<` and `>` move an octave.
 
-- **Note** mode: the keys play notes at the velocity set above them. A held note plays for 30 s at most.
-- **Signal** mode: the keys play the chosen waveform (sine, impulse or noise) at the key's frequency, on the main input or the sidechain, at the level set above them. A held key plays for 60 s at most.
+- **Note** mode: the keys play notes at the velocity set above them (a held note plays for 30 s at most).
+- **Signal** mode: the keys play the chosen waveform (sine, impulse or noise) at the key's frequency, on the main input or the sidechain, at the level set above them (a held key plays for 60 s at most)
 - **Sample** mode: buttons play WAV files as they are, at the gain set above them, on the main input or the sidechain. A playing sample's button fills as it plays, and a click stops it. `+` (or dropping files on the buttons) adds samples, and a right-click removes one. The list is kept in IDA's settings, for every database. With a remote debugger, the files must be at the same paths on the target machine.
+
+| Note | Signal | Sample |
+|:---:|:---:|:---:|
+| ![The controller in note mode, with a velocity knob](assets/screenshots/note.png) | ![The controller in signal mode, with a waveform selector and a level knob](assets/screenshots/signal.png) | ![The controller in sample mode, with a playing sample's button filling and a gain knob](assets/screenshots/sample.png) |
 
 Its clicks are ordinary `note` and `signal` commands, so they mix with typed ones: whichever comes last plays.
 
