@@ -332,12 +332,19 @@ void Engine::make_block(uint32_t frames, std::vector<NoteEvent>* notes) {
 }
 
 bool Engine::wait_for_room() {
+	// Up to ahead() queued - the ring holds more, but eech frame is a
+	// frame later that an input command is out
 	const uint32_t frames = opts_.setup.block_size;
+	const uint32_t limit = std::max(stream_->ahead(), frames);
 	while (!quit_) {
-		const uint32_t room = stream_->writable();
-		if (room >= frames) return true;
-		// Half the time the output takes to read the missing frames
-		const double us = 1e6 * (frames - room) / opts_.setup.sample_rate;
+		const uint32_t queued = stream_->queued();
+		if (queued + frames <= limit && stream_->writable() >= frames)
+			return true;
+
+		// Half the time the output takes to read the extra frames
+		const uint32_t want = queued + frames;
+		const uint32_t over = want > limit ? want - limit : 1;
+		const double us = 1e6 * over / opts_.setup.sample_rate;
 		std::this_thread::sleep_for(
 			std::chrono::microseconds(int64_t(std::max(500.0, us / 2))));
 	}

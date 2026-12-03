@@ -17,10 +17,18 @@ Stream::Stream(double sample_rate, uint32_t block_size) : rate_(sample_rate) {
 	buf_.assign(frames * 2, 0.f);
 	mask_ = frames - 1;
 
+	ahead_ = uint32_t(std::min<uint64_t>(frames,
+		std::max<uint64_t>(2ull * block_size, uint64_t(sample_rate / 50))));
+
 	target_gain_ = db_to_gain(DEFAULT_VOLUME);
 	fade_step_ = float(1.0 / (0.005 * sample_rate));		// 5 ms back in
 	decay_ = float(std::exp(-1.0 / (0.002 * sample_rate))); // ~2 ms out
 	smooth_ = float(1.0 - std::exp(-1.0 / (0.01 * sample_rate))); // volume
+}
+
+uint32_t Stream::queued() const {
+	return uint32_t(write_pos_.load(std::memory_order_relaxed) -
+					read_pos_.load(std::memory_order_acquire));
 }
 
 uint32_t Stream::writable() const {

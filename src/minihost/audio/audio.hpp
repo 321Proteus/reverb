@@ -25,15 +25,22 @@ constexpr double DEFAULT_VOLUME = -12.0;
  */
 class Stream {
 public:
-	/// Room for a few blocks of @p block_size, at least ~50 ms
+	// Room for a few blocks of @p block_size, at least ~50 ms, of which
+	// the writer keeps ahead() queued
 	Stream(double sample_rate, uint32_t block_size);
 	Stream(const Stream&) = delete;
 	Stream& operator=(const Stream&) = delete;
 
 	double sample_rate() const { return rate_; }
 
-	/// Frames write() takes now
+	// Frames write() takes now
 	uint32_t writable() const;
+
+	// Frames queued and not yet read
+	uint32_t queued() const;
+
+	// How many frames the writer keeps queued (two blocks at least)
+	uint32_t ahead() const { return ahead_; }
 
 	/**
 	 * @brief Queues @p frames frames.
@@ -69,6 +76,7 @@ private:
 	double rate_;
 	std::vector<float> buf_; ///< Interleaved left/right
 	uint64_t mask_;			 ///< Frames in buf_, minus one (a power of two)
+	uint32_t ahead_;		 ///< See ahead()
 	std::atomic<uint64_t> write_pos_{ 0 }, read_pos_{ 0 }; ///< In frames
 
 	std::atomic<double> volume_db_{ DEFAULT_VOLUME };
