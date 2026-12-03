@@ -436,6 +436,17 @@ struct IPlugView {
 	IPlugView_vtbl* __vftable;
 };
 
+// Windows: the editor is told the screen scale (sizes are in pixels)
+struct IPlugViewContentScaleSupport;
+struct IPlugViewContentScaleSupport_vtbl {
+	RV_FUNKNOWN_METHODS(IPlugViewContentScaleSupport)
+	tresult(RV_PLUGIN_API* setContentScaleFactor)(
+		IPlugViewContentScaleSupport* self, float factor);
+};
+struct IPlugViewContentScaleSupport {
+	IPlugViewContentScaleSupport_vtbl* __vftable;
+};
+
 struct IPlugFrame_vtbl {
 	RV_FUNKNOWN_METHODS(IPlugFrame)
 	tresult(RV_PLUGIN_API* resizeView)(

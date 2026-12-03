@@ -16,15 +16,30 @@ const wchar_t* const kClassName = L"ReverbMinihostEditor";
 const DWORD kStyle =
 	WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 
-LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-	if (msg == WM_CLOSE) {
-		// The editor goes first: the owner closes the window after it
-		auto* flag = (bool*)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-		if (flag != nullptr) *flag = true;
-		return 0;
-	}
-	return DefWindowProcW(hwnd, msg, wp, lp);
+#ifndef WM_DPICHANGED
+#define WM_DPICHANGED 0x02E0
+#endif
+
+template <typename Fn> Fn user32(const char* name) {
+	return (Fn)(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"), name);
 }
+
+// The DPI of @p hwnd, 96 at 100%
+UINT dpi_of(HWND hwnd) {
+	using Fn = UINT(WINAPI*)(HWND);
+	static const Fn get = user32<Fn>("GetDpiForWindow");
+	if (get != nullptr) {
+		if (const UINT dpi = get(hwnd)) return dpi;
+	}
+	HDC dc = GetDC(hwnd);
+	const int dpi = GetDeviceCaps(dc, LOGPIXELSX);
+	ReleaseDC(hwnd, dc);
+	return dpi > 0 ? UINT(dpi) : 96;
+}
+
+class Win32Window;
+
+LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 
 bool register_class() {
 	static bool done = false;
@@ -47,26 +62,49 @@ std::wstring widen(const std::string& s) {
 	return w;
 }
 
-// The outer size of a window whose client area is @p width x @p height
-SIZE outer_size(int width, int height) {
+/** @brief The outer size of a window whose client area is @p width x @p height,
+ * with the frame of @p dpi (the frame grows with it in a per-monitor aware
+ * process)
+ */
+SIZE outer_size(int width, int height, UINT dpi) {
 	RECT r = { 0, 0, width, height };
-	AdjustWindowRectEx(&r, kStyle, FALSE, 0);
+	using Fn = BOOL(WINAPI*)(LPRECT, DWORD, BOOL, DWORD, UINT);
+	static const Fn adjust = user32<Fn>("AdjustWindowRectExForDpi");
+	if (adjust != nullptr) adjust(&r, kStyle, FALSE, 0, dpi);
+	else
+		AdjustWindowRectEx(&r, kStyle, FALSE, 0);
 	return { r.right - r.left, r.bottom - r.top };
 }
 
 class Win32Window final : public Window {
 public:
 	explicit Win32Window(HWND hwnd) : hwnd_(hwnd) {
-		SetWindowLongPtrW(hwnd_, GWLP_USERDATA, (LONG_PTR)&close_requested_);
+		SetWindowLongPtrW(hwnd_, GWLP_USERDATA, (LONG_PTR)this);
 	}
-	~Win32Window() override { DestroyWindow(hwnd_); }
+	~Win32Window() override {
+		SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
+		DestroyWindow(hwnd_);
+	}
 
-	Parent parent() const override { return { Api::Win32, (void*)hwnd_ }; }
+	Parent parent() const override {
+		Parent p{ Api::Win32, (void*)hwnd_ };
+		p.scale = dpi_of(hwnd_) / 96.0;
+		return p;
+	}
 
 	void resize(int width, int height) override {
-		const SIZE s = outer_size(width, height);
+		const SIZE s = outer_size(width, height, dpi_of(hwnd_));
 		SetWindowPos(hwnd_, nullptr, 0, 0, s.cx, s.cy,
 			SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+	}
+
+	void request_close() { close_requested_ = true; }
+
+	void dpi_changed(UINT dpi, const RECT& suggested) {
+		SetWindowPos(hwnd_, nullptr, suggested.left, suggested.top,
+			suggested.right - suggested.left, suggested.bottom - suggested.top,
+			SWP_NOZORDER | SWP_NOACTIVATE);
+		if (on_scale_changed) on_scale_changed(dpi / 96.0);
 	}
 
 	void show() override {
@@ -78,7 +116,41 @@ private:
 	HWND hwnd_;
 };
 
+LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+	auto* w = (Win32Window*)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+	if (msg == WM_CLOSE) {
+		// The editor goes first, the owner closes the window after it
+		if (w != nullptr) w->request_close();
+		return 0;
+	}
+	if (msg == WM_DPICHANGED && w != nullptr) {
+		w->dpi_changed(HIWORD(wp), *(const RECT*)lp);
+		return 0;
+	}
+	return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
 } // namespace
+
+const char* init_process() {
+	// Per monitor v2 (W10 1703)
+	using CtxFn = BOOL(WINAPI*)(HANDLE);
+	if (const CtxFn set = user32<CtxFn>("SetProcessDpiAwarenessContext"))
+		if (set((HANDLE)(INT_PTR)-4)) // ..._PER_MONITOR_AWARE_V2
+			return "DPI aware per monitor (v2)";
+
+	// W8.1: per monitor, without the child windows' scaling
+	if (HMODULE shcore = LoadLibraryW(L"shcore.dll")) {
+		using AwareFn = HRESULT(WINAPI*)(int);
+		const auto set =
+			(AwareFn)(void*)GetProcAddress(shcore, "SetProcessDpiAwareness");
+		if (set != nullptr && set(2) == S_OK) // PROCESS_PER_MONITOR_DPI_AWARE
+			return "DPI aware per monitor";
+	}
+
+	// Vista: the DPI of the system at start
+	return SetProcessDPIAware() ? "DPI aware (system)" : nullptr;
+}
 
 std::unique_ptr<Window> create_window(
 	const std::string& title, int width, int height, std::string* error) {
@@ -87,7 +159,7 @@ std::unique_ptr<Window> create_window(
 		return nullptr;
 	}
 
-	const SIZE s = outer_size(width, height);
+	const SIZE s = outer_size(width, height, 96);
 	HWND hwnd = CreateWindowExW(0, kClassName, widen(title).c_str(), kStyle,
 		CW_USEDEFAULT, CW_USEDEFAULT, s.cx, s.cy, nullptr, nullptr,
 		GetModuleHandleW(nullptr), nullptr);

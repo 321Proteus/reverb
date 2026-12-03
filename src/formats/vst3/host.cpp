@@ -358,6 +358,7 @@ public:
 
 		// The frame first: the view may resize as it attaches
 		v->setFrame(view_, &g_frame);
+		if (parent.api == Api::Win32) set_content_scale(parent.scale);
 		const tresult r = v->attached(view_, parent.handle, type);
 		rv_host_log(
 			"IPlugView::attached(%p, \"%s\") -> %d", parent.handle, type, r);
@@ -375,6 +376,12 @@ public:
 		rv_host_log("IPlugView::getSize -> %dx%d%s", *width, *height,
 			v->canResize(view_) == kResultTrue ? ", resizable" : "");
 		return true;
+	}
+
+	bool set_editor_scale(double scale, int*, int*) override {
+		// IPlugFrame::resizeView
+		if (view_ != nullptr) set_content_scale(scale);
+		return false;
 	}
 
 	void close_editor() override {
@@ -468,6 +475,29 @@ private:
 			v->setComponentState(controller_, &m.base);
 		}
 		rv_host_log("%zu parameters ('params' lists them)", param_count());
+	}
+
+	// IPlugViewContentScaleSupport::setContentScaleFactor
+	void set_content_scale(double scale) {
+		void* obj = nullptr;
+		view_->__vftable->queryInterface(
+			view_, IID_IPlugViewContentScaleSupport.b, &obj);
+
+		if (obj == nullptr) {
+			rv_host_log("IPlugView: no IPlugViewContentScaleSupport (scale "
+						"%.2f not passed)",
+				scale);
+			return;
+		}
+
+		auto* cs = (IPlugViewContentScaleSupport*)obj;
+		const tresult r =
+			cs->__vftable->setContentScaleFactor(cs, float(scale));
+		rv_host_log("IPlugViewContentScaleSupport::setContentScaleFactor(%.2f) "
+					"-> %d",
+			scale, r);
+
+		cs->__vftable->release(cs);
 	}
 
 	// Component and controller talk through their connection points

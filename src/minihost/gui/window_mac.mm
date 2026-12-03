@@ -102,6 +102,8 @@ std::unique_ptr<Window> create_window(const std::string &title, int width,
   return std::make_unique<CocoaWindow>(title, width, height);
 }
 
+const char *init_process() { return nullptr; }
+
 bool watch_fd(int, uint32_t, std::function<void(int, uint32_t)>) {
   return false;
 }

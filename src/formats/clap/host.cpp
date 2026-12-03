@@ -548,6 +548,12 @@ public:
 		rv_host_log("gui.create(\"%s\") -> %d", api, created);
 		if (!created) return false;
 
+		if (parent.api == Api::Win32) {
+			const bool scaled = gui_->set_scale(plugin_, parent.scale);
+			rv_host_log("gui.set_scale(%.2f) -> %d%s", parent.scale, scaled,
+				scaled ? "" : " (it scales itself)");
+		}
+
 		uint32_t w = 0, h = 0;
 		if (gui_->get_size(plugin_, &w, &h)) {
 			*width = int(w);
@@ -572,6 +578,20 @@ public:
 		const bool shown = gui_->show(plugin_);
 		rv_host_log("gui.show -> %d", shown);
 		gui_open_ = true;
+		return true;
+	}
+
+	bool set_editor_scale(double scale, int* width, int* height) override {
+		if (!gui_open_) return false;
+
+		const bool scaled = gui_->set_scale(plugin_, scale);
+		rv_host_log("gui.set_scale(%.2f) -> %d", scale, scaled);
+
+		uint32_t w = 0, h = 0;
+		if (!gui_->get_size(plugin_, &w, &h) || w == 0 || h == 0) return false;
+
+		*width = int(w);
+		*height = int(h);
 		return true;
 	}
 

@@ -24,7 +24,18 @@ struct Parent {
 	Api api;
 	void* handle;			 ///< HWND, NSView*, or the X11 Window id
 	void* display = nullptr; ///< X11: the Display* of the window
+	/// Pixels per logical pixel where sizes are in pixels (Windows: DPI /
+	/// 96) 1 elsewhere
+	double scale = 1.0;
 };
+
+/**
+ * @brief Before the plugin loads: makes the process DPI aware where that's
+ * the host's choice, so editors are drawn sharp.
+ * Frameworks read it when they start.
+ * @return how, for the log, null if nothing was set
+ */
+const char* init_process();
 
 /** @brief A top-level window holding a plugin's editor */
 class Window {
@@ -35,6 +46,9 @@ public:
 	/// Sets the size of the area the editor fills
 	virtual void resize(int width, int height) = 0;
 	virtual void show() = 0;
+	/// Called with the new scale when the window moves to a screen of
+	/// another DPI (Windows)
+	std::function<void(double scale)> on_scale_changed;
 	/// True once the user asked to close it: closing is left to the owner,
 	/// as the editor has to go first
 	bool close_requested() const { return close_requested_; }

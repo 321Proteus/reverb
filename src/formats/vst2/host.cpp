@@ -315,6 +315,8 @@ public:
 
 	bool open_editor(
 		const host::gui::Parent& parent, int* width, int* height) override {
+		if (parent.api == host::gui::Api::Win32) send_scale(parent.scale);
+
 		// Asked before opening, as hosts do; many only know it after
 		editor_rect(width, height);
 
@@ -327,6 +329,14 @@ public:
 		editor_rect(width, height);
 		rv_host_log("effEditGetRect -> %dx%d", *width, *height);
 		return true;
+	}
+
+	bool set_editor_scale(double scale, int* width, int* height) override {
+		if (!editor_open_) return false;
+
+		send_scale(scale);
+		editor_rect(width, height);
+		return *width > 0 && *height > 0;
 	}
 
 	void close_editor() override {
@@ -344,6 +354,15 @@ public:
 	}
 
 private:
+	// effVendorSpecific('PreS', 'AeCs', opt = scale): the PreSonus content
+	// scale ext, the only way (I've ever seen) to tell a VST2 editor the DPI
+	void send_scale(double scale) const {
+		const VstIntPtr r = dispatch(effVendorSpecific, 0x50726553 /* PreS */,
+			0x41654373 /* AeCs */, nullptr, float(scale));
+		rv_host_log(
+			"effVendorSpecific(PreS, AeCs, %.2f) -> %ld", scale, (long)r);
+	}
+
 	// The editor's size, when the plugin tells it
 	void editor_rect(int* width, int* height) const {
 		ERect* r = nullptr;

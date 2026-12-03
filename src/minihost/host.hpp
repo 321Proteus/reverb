@@ -252,7 +252,8 @@ public:
 	/// True if the plugin has an editor to open
 	virtual bool has_editor() const { return false; }
 	/**
-	 * @brief Creates the editor inside @p parent
+	 * @brief Creates the editor inside @p parent, at its scale where sizes
+	 * are in pixels (Windows)
 	 * @param[out] width, height its size, when it tells
 	 * @return false (after logging why) if it didn't open
 	 */
@@ -262,6 +263,14 @@ public:
 	}
 	/// Undoes open_editor()
 	virtual void close_editor() {}
+	/**
+	 * @brief The editor's window moved to a screen of another scale
+	 * @param[out] width, height the new size
+	 * @return true if the new size is set
+	 */
+	virtual bool set_editor_scale(double scale, int* width, int* height) {
+		return false;
+	}
 
 	/// Undoes load(), also after a partial one
 	virtual void unload() = 0;

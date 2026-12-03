@@ -231,6 +231,8 @@ uint32_t fd_flags(short revents) {
 
 } // namespace
 
+const char* init_process() { return nullptr; }
+
 std::unique_ptr<Window> create_window(
 	const std::string& title, int width, int height, std::string* error) {
 	if (!open_display(error)) return nullptr;

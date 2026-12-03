@@ -39,10 +39,23 @@ bool open_editor_window(PluginHost& host, const std::string& title) {
 	}
 
 	if (width > 0 && height > 0) g_window->resize(width, height);
+
+	// Another screen's DPI: the editor is told, and may give a new size
+	g_window->on_scale_changed = [&host](double scale) {
+		rv_host_log("editor window scale %.2f", scale);
+		int w = 0, h = 0;
+		if (host.set_editor_scale(scale, &w, &h)) resize_editor_window(w, h);
+	};
 	g_window->show();
-	rv_host_log("Editor open (%dx%d): 'gui close' or its window's close "
-				"button closes it",
-		width, height);
+	const double scale = g_window->parent().scale;
+	if (scale != 1.0)
+		rv_host_log("Editor open (%dx%d at scale %.2f): 'gui close' or its "
+					"window's close button closes it",
+			width, height, scale);
+	else
+		rv_host_log("Editor open (%dx%d): 'gui close' or its window's close "
+					"button closes it",
+			width, height);
 	return true;
 }
 

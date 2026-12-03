@@ -105,6 +105,7 @@ enum : VstInt32 { // AEffectOpcodes
 	effProcessEvents = 25,
 	effGetEffectName = 45,
 	effGetVendorString = 47,
+	effVendorSpecific = 50,
 	effCanDo = 51,
 	effStartProcess = 71,
 	effStopProcess = 72,

@@ -3,6 +3,7 @@
 #include "engine.hpp"
 #include "formats/host.hpp"
 #include "gui/editor.hpp"
+#include "gui/gui.hpp"
 #include "host.hpp"
 #include "params.hpp"
 #include <atomic>
@@ -609,6 +610,8 @@ int main(int argc, char** argv) {
 
 	if (opts.bundle_path != opts.binary_path)
 		rv_host_log("bundle: %s", opts.bundle_path.c_str());
+
+	if (const char* dpi = gui::init_process()) rv_host_log("%s", dpi);
 
 	identity().executable = executable_path();
 	if (identity().spoofed())
