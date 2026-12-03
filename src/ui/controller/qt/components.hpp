@@ -2,7 +2,8 @@
 
 /**
  * @file components.hpp
- * @brief The controller's building blocks: a two-way switch, a knob and a piano
+ * @brief The controller's building blocks: a switch, a knob, a piano and a
+ * sample pad
  */
 #include <QtWidgets>
 QT_USE_NAMESPACE
@@ -11,6 +12,7 @@ QT_USE_NAMESPACE
 #include <cmath>
 #include <functional>
 #include <utility>
+#include <vector>
 
 namespace rv::qt {
 
@@ -22,47 +24,46 @@ inline QString key_name(int key) {
 }
 
 /**
- * @brief A simple two-way switch in the classic IDA style
+ * @brief A switch between a few choices in the classic IDA style: adjacent
+ * checkable tool buttons, one always down
  */
-class Toggle : public QWidget {
+class Switch : public QWidget {
 public:
-	std::function<void(bool on)> on_toggled; ///< on: the right button
+	std::function<void(int index)> on_changed;
 
-	Toggle(const QString& off, const QString& on, QWidget* parent)
-		: QWidget(parent) {
-
+	Switch(const QStringList& labels, QWidget* parent) : QWidget(parent) {
 		auto* layout = new QHBoxLayout(this);
 		layout->setContentsMargins(0, 0, 0, 0);
 		layout->setSpacing(0);
 		auto* group = new QButtonGroup(this);
 		group->setExclusive(true);
 
-		const QString labels[2] = { off, on };
-		for (int i = 0; i < 2; i++) {
-			buttons_[i] = new QToolButton(this);
-			buttons_[i]->setText(labels[i]);
-			buttons_[i]->setCheckable(true);
-			buttons_[i]->setToolButtonStyle(Qt::ToolButtonTextOnly);
-			group->addButton(buttons_[i], i);
-			layout->addWidget(buttons_[i]);
+		for (int i = 0; i < labels.size(); i++) {
+			auto* b = new QToolButton(this);
+			b->setText(labels[i]);
+			b->setCheckable(true);
+			b->setToolButtonStyle(Qt::ToolButtonTextOnly);
+			group->addButton(b, i);
+			layout->addWidget(b);
+			buttons_.push_back(b);
 		}
 
-		buttons_[0]->setChecked(true);
+		if (!buttons_.empty()) buttons_[0]->setChecked(true);
 
 		QObject::connect(group, &QButtonGroup::idClicked, this, [this](int id) {
-			const bool now = id == 1;
-			if (now == on_) return;
-			on_ = now;
-			if (on_toggled) on_toggled(now);
+			if (id == index_) return;
+			index_ = id;
+			if (on_changed) on_changed(id);
 		});
 	}
 
-	bool on() const { return on_; }
+	int index() const { return index_; }
 
-	// Sets it without calling on_toggled
-	void set_on(bool on) {
-		on_ = on;
-		buttons_[on ? 1 : 0]->setChecked(true);
+	/// Sets it without calling on_changed
+	void set_index(int i) {
+		if (i < 0 || i >= int(buttons_.size())) return;
+		index_ = i;
+		buttons_[size_t(i)]->setChecked(true);
 	}
 
 	void setToolTip(const QString& tip) {
@@ -71,8 +72,8 @@ public:
 	}
 
 private:
-	QToolButton* buttons_[2];
-	bool on_ = false;
+	std::vector<QToolButton*> buttons_;
+	int index_ = 0;
 };
 
 /**
@@ -314,6 +315,259 @@ private:
 		held_ = -1;
 		update();
 		if (on_release) on_release();
+	}
+};
+
+/**
+ * @brief Sample buttons in rows, each with its name under it, and a "+" button
+ * last (WAV files can be dragged and dropped too). The playing sample's button
+ * fills from the left as it progresses (set_progress()). Click a playing sample
+ * button to pause it and right-click to remove it
+ */
+class SamplePad : public QWidget {
+public:
+	std::function<void(int i)> on_click;
+	std::function<void()> on_add;
+	std::function<void(int i)> on_remove;
+	std::function<void(const QStringList& paths)> on_drop;
+
+	explicit SamplePad(QWidget* parent) : QWidget(parent) {
+		setMouseTracking(true);
+		setAcceptDrops(true);
+		setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+	}
+
+	void set_paths(const QStringList& paths) {
+		paths_ = paths;
+		progress_.assign(size_t(paths.size()), -1.0);
+		missing_.clear();
+		for (const QString& p : paths)
+			missing_.push_back(!QFileInfo::exists(p));
+		hover_ = pressed_ = -1;
+		updateGeometry();
+		update();
+	}
+
+	// How far sample @p i has played. Below 0 when it isn't
+	void set_progress(int i, double done) {
+		if (i < 0 || i >= int(progress_.size())) return;
+		if (progress_[size_t(i)] == done) return;
+
+		progress_[size_t(i)] = done;
+		update(tile_rect(i));
+	}
+
+	double progress(int i) const {
+		return i >= 0 && i < int(progress_.size()) ? progress_[size_t(i)] : -1;
+	}
+
+	bool hasHeightForWidth() const override { return true; }
+	int heightForWidth(int w) const override {
+		const int rows = (count() + columns(w) - 1) / columns(w);
+		return 2 * MARGIN + rows * cell_h() - GAP;
+	}
+
+	QSize sizeHint() const override {
+		return { 6 * (TILE + GAP), heightForWidth(6 * (TILE + GAP)) };
+	}
+
+	QSize minimumSizeHint() const override {
+		return { TILE + 2 * MARGIN, cell_h() + 2 * MARGIN };
+	}
+
+protected:
+	void paintEvent(QPaintEvent*) override {
+		QPainter p(this);
+		p.setRenderHint(QPainter::Antialiasing);
+		const QPalette& pal = palette();
+
+		QFont small = font();
+		small.setPointSizeF(std::max(7.0, font().pointSizeF() - 1));
+		p.setFont(small);
+		const QFontMetrics fm(small);
+
+		for (int i = 0; i < count(); i++) {
+			const QRect r = tile_rect(i);
+			const bool add = i == int(paths_.size());
+			const double done = add ? -1 : progress_[size_t(i)];
+
+			QStyleOptionToolButton opt;
+			opt.initFrom(this);
+			opt.rect = r;
+			opt.subControls = QStyle::SC_ToolButton;
+			opt.toolButtonStyle = Qt::ToolButtonTextOnly;
+			opt.state &= ~(QStyle::State_MouseOver | QStyle::State_HasFocus);
+			opt.state |= QStyle::State_Raised;
+			if (i == hover_) opt.state |= QStyle::State_MouseOver;
+			if (i == pressed_) {
+				opt.state |= QStyle::State_Sunken;
+				opt.activeSubControls = QStyle::SC_ToolButton;
+			}
+			if (done >= 0) opt.state |= QStyle::State_On;
+			style()->drawComplexControl(QStyle::CC_ToolButton, &opt, &p, this);
+
+			// Progress: a faint fill from the left
+			if (done >= 0) {
+				QColor fill = pal.color(QPalette::Highlight);
+				fill.setAlpha(70);
+				const QRect in = r.adjusted(1, 1, -1, -1);
+				p.fillRect(
+					QRect(in.x(), in.y(), int(in.width() * std::min(done, 1.0)),
+						in.height()),
+					fill);
+			}
+
+			const QPointF c = QRectF(r).center();
+			if (add) { // a cross
+				p.setPen(QPen(pal.color(QPalette::ButtonText), 2));
+				p.drawLine(c - QPointF(8, 0), c + QPointF(8, 0));
+				p.drawLine(c - QPointF(0, 8), c + QPointF(0, 8));
+				continue;
+			}
+
+			// A play triangle, or a stop square while it plays
+			p.setPen(Qt::NoPen);
+			p.setBrush(pal.color(
+				missing_[size_t(i)] ? QPalette::Mid : QPalette::ButtonText));
+			if (done >= 0) p.drawRect(QRectF(c.x() - 6, c.y() - 6, 12, 12));
+			else
+				p.drawPolygon(QPolygonF({ c + QPointF(-5, -8),
+					c + QPointF(9, 0), c + QPointF(-5, 8) }));
+
+			// The name under it
+			const QRect label = label_rect(i);
+			p.setFont(small);
+			p.setPen(pal.color(
+				missing_[size_t(i)] ? QPalette::Mid : QPalette::Text));
+			p.drawText(label, Qt::AlignHCenter | Qt::AlignTop,
+				fm.elidedText(name(i), Qt::ElideMiddle, label.width()));
+		}
+	}
+
+	void mouseMoveEvent(QMouseEvent* e) override {
+		const int i = tile_at(e->position().toPoint());
+		if (i != hover_) {
+			hover_ = i;
+			setCursor(i >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
+			update();
+		}
+	}
+	void leaveEvent(QEvent*) override {
+		hover_ = -1;
+		update();
+	}
+	void mousePressEvent(QMouseEvent* e) override {
+		if (e->button() != Qt::LeftButton) return;
+		pressed_ = tile_at(e->position().toPoint());
+		update();
+	}
+	void mouseReleaseEvent(QMouseEvent* e) override {
+		if (e->button() != Qt::LeftButton) return;
+		const int i = tile_at(e->position().toPoint());
+		const int was = pressed_;
+		pressed_ = -1;
+		update();
+		if (i < 0 || i != was) return; // released elsewhere: nothing
+		if (i == int(paths_.size())) {
+			if (on_add) on_add();
+		} else if (on_click)
+			on_click(i);
+	}
+
+	void contextMenuEvent(QContextMenuEvent* e) override {
+		const int i = tile_at(e->pos());
+		if (i < 0 || i >= int(paths_.size())) return;
+		QMenu menu(this);
+		QAction* remove = menu.addAction("Remove");
+		QAction* reveal = menu.addAction("Show in folder");
+		QAction* chosen = menu.exec(e->globalPos());
+		if (chosen == remove && on_remove) on_remove(i);
+		else if (chosen == reveal)
+			QDesktopServices::openUrl(
+				QUrl::fromLocalFile(QFileInfo(paths_[i]).absolutePath()));
+	}
+
+	bool event(QEvent* e) override {
+		if (e->type() == QEvent::ToolTip) { // the full path
+			auto* help = static_cast<QHelpEvent*>(e);
+			const int i = tile_at(help->pos());
+			if (i >= 0 && i < int(paths_.size()))
+				QToolTip::showText(help->globalPos(),
+					paths_[i] + (missing_[size_t(i)] ? "\n(not found)" : ""),
+					this);
+			else if (i == int(paths_.size()))
+				QToolTip::showText(help->globalPos(),
+					"Add WAV samples (or drop them here)", this);
+			else
+				QToolTip::hideText();
+			return true;
+		}
+		return QWidget::event(e);
+	}
+
+	void dragEnterEvent(QDragEnterEvent* e) override {
+		if (!wavs(e->mimeData()).isEmpty()) e->acceptProposedAction();
+	}
+	void dropEvent(QDropEvent* e) override {
+		const QStringList files = wavs(e->mimeData());
+		if (files.isEmpty()) return;
+		e->acceptProposedAction();
+		if (on_drop) on_drop(files);
+	}
+
+private:
+	static constexpr int TILE = 56;	   ///< px, the square button
+	static constexpr int GAP = 10;	   ///< px between cells
+	static constexpr int MARGIN = 6;   ///< px around them
+	static constexpr int LABEL_W = 76; ///< px, a cell's width (the name)
+
+	QStringList paths_;
+	std::vector<double> progress_;
+	std::vector<bool> missing_;
+	int hover_ = -1, pressed_ = -1;
+
+	int count() const { return int(paths_.size()) + 1; } ///< and "+"
+
+	int cell_h() const {
+		return TILE + 4 + QFontMetrics(font()).height() + GAP;
+	}
+	int columns(int w) const {
+		return std::max(1, (w - 2 * MARGIN + GAP) / (LABEL_W + GAP));
+	}
+
+	QRect cell(int i) const {
+		const int cols = columns(width());
+		return { MARGIN + (i % cols) * (LABEL_W + GAP),
+			MARGIN + (i / cols) * cell_h(), LABEL_W, cell_h() - GAP };
+	}
+	QRect tile_rect(int i) const {
+		const QRect c = cell(i);
+		return { c.x() + (LABEL_W - TILE) / 2, c.y(), TILE, TILE };
+	}
+	QRect label_rect(int i) const {
+		const QRect c = cell(i);
+		return { c.x(), c.y() + TILE + 4, LABEL_W, c.height() - TILE - 4 };
+	}
+	int tile_at(QPoint pt) const {
+		for (int i = 0; i < count(); i++)
+			if (tile_rect(i).contains(pt)) return i;
+		return -1;
+	}
+
+	QString name(int i) const {
+		return QFileInfo(paths_[i]).completeBaseName();
+	}
+
+	static QStringList wavs(const QMimeData* data) {
+		QStringList out;
+		if (data == nullptr || !data->hasUrls()) return out;
+		for (const QUrl& u : data->urls()) {
+			const QString f = u.toLocalFile();
+			if (f.endsWith(".wav", Qt::CaseInsensitive) ||
+				f.endsWith(".wave", Qt::CaseInsensitive))
+				out.push_back(f);
+		}
+		return out;
 	}
 };
 
