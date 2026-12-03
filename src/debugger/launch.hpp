@@ -39,6 +39,12 @@ bool reconfigure_minihost(bool keep = false);
 bool plugin_dir(qstring* out);
 
 /**
+ * @brief The minihost's file name for a target running this database's kind
+ * of binary (reverb-minihost-macos, reverb-minihost.exe, ...)
+ */
+const char* target_host_name();
+
+/**
  * @brief Checks the Executable path of the host identity settings: relative,
  * staying under reverb/hosts
  *

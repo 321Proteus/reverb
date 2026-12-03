@@ -36,24 +36,23 @@ namespace rv::debug {
 
 // The minihost of each OS has a name of its own: the release puts them all
 // next to the plugin (see src/minihost/CMakeLists.txt)
-static const char kLinuxHost[] = "reverb-minihost-linux";
-static const char kMacHost[] = "reverb-minihost-macos";
-static const char kWindowsHost[] = "reverb-minihost.exe";
+static const char LINUX_HOST[] = "reverb-minihost-linux";
+static const char MAC_HOST[] = "reverb-minihost-macos";
+static const char WINDOWS_HOST[] = "reverb-minihost.exe";
 
 #if defined(_WIN32)
-static const char* const kHostName = kWindowsHost;
+static const char* const kHostName = WINDOWS_HOST;
 #elif defined(__APPLE__)
-static const char* const kHostName = kMacHost;
+static const char* const kHostName = MAC_HOST;
 #else
-static const char* const kHostName = kLinuxHost;
+static const char* const kHostName = LINUX_HOST;
 #endif
 
-// The minihost for a target running this database's kind of binary
-static const char* target_host_name() {
+const char* target_host_name() {
 	switch (inf_get_filetype()) {
-	case f_PE:	  return kWindowsHost;
-	case f_MACHO: return kMacHost;
-	default:	  return kLinuxHost;
+	case f_PE:	  return WINDOWS_HOST;
+	case f_MACHO: return MAC_HOST;
+	default:	  return LINUX_HOST;
 	}
 }
 

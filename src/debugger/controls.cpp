@@ -95,6 +95,22 @@ struct typed_ah_t : public command_ah_t {
 	}
 };
 
+// The host identity fields: their IDs, and what they show when unset
+constexpr int IDENTITY_FIELD = 100; ///< + spoof::Field
+
+qstring identity_default(int f) {
+	return f == spoof::EXECUTABLE ? qstring(target_host_name())
+								  : qstring(spoof::FIELDS[f].fallback);
+}
+
+int idaapi reset_identity(int, form_actions_t& fa) {
+	for (int f = 0; f < spoof::COUNT; f++) {
+		qstring v = identity_default(f);
+		fa.set_string_value(IDENTITY_FIELD + f, &v);
+	}
+	return 0;
+}
+
 // The settings form; true if they were changed
 bool edit_settings() {
 	const std::vector<Interface> hostable = hostable_formats();
@@ -156,33 +172,42 @@ bool edit_settings() {
 		"<#Passed as typed, before the plugin path#"
 		"~E~xtra arguments     :q:1024:40::>\n"
 		"<=:General>\n"
-		"Who the host says it is to the plugin (empty for reverb-minihost)\n"
+		"Who the host says it is to the plugin\n"
 		"\n";
-	for (const spoof::field_t& f : spoof::FIELDS) // a field each
-		form.cat_sprnt("<#%s#%-21s:q:%d:40::>\n", f.hint, f.label, f.max);
-	form +=
-		"<=:Host identity>\n"
-		"With a remote debugger, on the target machine\n"
-		"\n"
-		"<#Empty for the target OS's reverb-minihost next to the plugin "
-		"bundle#"
-		"Minihost p~a~th       :q:1024:40::>\n"
-		"<#Empty for the input file path of this database#"
-		"P~l~ugin path         :q:1024:40::>\n"
-		"<#The minihost listens there, and IDA connects to it#"
-		"~C~hannel port        :D:8:12::>\n"
-		"<=:Remote target>>\n";
+	for (int f = 0; f < spoof::COUNT; f++) // a field each
+		form.cat_sprnt("<#%s#%-21s:q%d:%d:40::>\n", spoof::FIELDS[f].hint,
+			spoof::FIELDS[f].label, IDENTITY_FIELD + f, spoof::FIELDS[f].max);
+	form += "\n"
+			"<#The minihost's own values#Reset to defaults:B:1:::>\n"
+			"<=:Host identity>\n"
+			"With a remote debugger, on the target machine\n"
+			"\n"
+			"<#Empty for the target OS's reverb-minihost next to the plugin "
+			"bundle#"
+			"Minihost p~a~th       :q:1024:40::>\n"
+			"<#Empty for the input file path of this database#"
+			"P~l~ugin path         :q:1024:40::>\n"
+			"<#The minihost listens there, and IDA connects to it#"
+			"~C~hannel port        :D:8:12::>\n"
+			"<=:Remote target>>\n";
 	static_assert(spoof::COUNT == 4, "a form argument for each identity value");
 
 	for (;;) {
+		for (qstring& v : id) // unset: shown as the default
+			if (v.empty()) v = identity_default(int(&v - id));
 
 		if (ask_form(form.c_str(), &formats, &format_sel, &cls, &rate, &block,
 				&checks, &output, &state, &extra, &id[0], &id[1], &id[2],
-				&id[3], &rminihost, &rplugin, &rport) != 1)
+				&id[3], reset_identity, &rminihost, &rplugin, &rport) != 1)
 			return false;
 
+		// The defaults are kept as unset: nothing passed, no link made
+		for (int f = 0; f < spoof::COUNT; f++) {
+			id[f].trim2();
+			if (id[f] == identity_default(f)) id[f].clear();
+		}
+
 		qstring rel, why;
-		id[spoof::EXECUTABLE].trim2();
 		if (!id[spoof::EXECUTABLE].empty() &&
 			!spoof_relpath(id[spoof::EXECUTABLE], &rel, &why)) {
 			warning("Executable path: %s", why.c_str());
