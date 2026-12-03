@@ -130,6 +130,19 @@ void Engine::stop() {
 	}
 }
 
+Engine::Progress Engine::progress(Target t) const {
+	Progress out;
+	std::lock_guard<std::mutex> lock(input_mutex_);
+	const Player& p = shown_[t];
+	if (!p.playing || !p.clip) return out;
+
+	out.playing = true;
+	out.pos = p.pos;
+	out.frames = p.clip->frames;
+	out.source = p.clip->source.empty() ? p.clip->name : p.clip->source;
+	return out;
+}
+
 void Engine::describe() const {
 	if (!active_) {
 		rv_host_log("not processing");

@@ -48,6 +48,14 @@ void rv_host_log(const char* fmt, ...) {
 	}
 }
 
+void rv_host_status(const std::string& line) {
+	std::lock_guard<std::mutex> lock(g_log_mutex);
+	if (g_channel == rv::net::BADSOCK) return;
+
+	const std::string out = "@" + line + "\n";
+	rv::net::send_all(g_channel, out.data(), out.size());
+}
+
 namespace rv::host {
 
 HostIdentity& identity() {

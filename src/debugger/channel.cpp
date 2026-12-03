@@ -9,6 +9,7 @@
 #include "controls.hpp"
 #include "core/log.hpp"
 #include "settings.hpp"
+#include "ui/controller/controller.hpp"
 #include <diskio.hpp>
 #include <fpro.h>
 #include <kernwin.hpp>
@@ -72,6 +73,7 @@ static void close_client() {
 
 	net::close_sock(g_client);
 	g_client = net::BADSOCK;
+	controller::status("reset");
 	if (!g_inbuf.empty()) msg("%s\n", g_inbuf.c_str());
 
 	g_inbuf.clear();
@@ -141,8 +143,13 @@ static void drain_channel() {
 	while ((n = net::recv_some(g_client, buf, sizeof(buf))) > 0)
 		g_inbuf.append(buf, size_t(n));
 
-	net::take_lines(
-		g_inbuf, [](const std::string& line) { msg("%s\n", line.c_str()); });
+	// "@" lines are status for the controller, not the log
+	net::take_lines(g_inbuf, [](const std::string& line) {
+		if (!line.empty() && line[0] == '@')
+			controller::status(line.c_str() + 1);
+		else
+			msg("%s\n", line.c_str());
+	});
 
 	if (n == net::RECV_CLOSED || n == net::RECV_ERROR) {
 		close_client();
@@ -152,10 +159,13 @@ static void drain_channel() {
 	}
 }
 
+// The channel every 50 ms (the controller shows clip progress), the log
+// file every 200
 static int idaapi log_timer_cb(void*) {
+	static int ticks = 0;
 	drain_channel();
-	drain_log();
-	return 200;
+	if (++ticks % 4 == 0) drain_log();
+	return 50;
 }
 
 void end_run() {
@@ -188,8 +198,7 @@ void begin_run(const sockaddr_in* remote) {
 		g_partial.clear();
 	}
 
-	if (g_timer == nullptr)
-		g_timer = register_timer(200, log_timer_cb, nullptr);
+	if (g_timer == nullptr) g_timer = register_timer(50, log_timer_cb, nullptr);
 }
 
 void set_log_file(const qstring& path) { g_log_path = path; }

@@ -2,6 +2,7 @@
 #include "core/reverb.hpp"
 #include "platform.hpp"
 #include <cstdint>
+#include <string>
 #include <cstdio>
 #include <functional>
 #include <memory>
@@ -24,6 +25,13 @@
 __attribute__((format(printf, 1, 2)))
 #endif
 void rv_host_log(const char* fmt, ...);
+
+/**
+ * @brief A machine-readable line for REverb, such as a clip's
+ * progress: sent as "@LINE" on the channel only. The plugin hands it to the
+ * controller instead of the log.
+ */
+void rv_host_status(const std::string& line);
 
 namespace rv::host {
 

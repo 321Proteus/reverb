@@ -76,6 +76,14 @@ public:
 	/// Every target stops looping once its current pass is done
 	void end_loop();
 
+	// Where a target's clip is, as of the last block
+	struct Progress {
+		bool playing = false;
+		uint32_t pos = 0, frames = 0;
+		std::string source; ///< A WAV clip's path, else its name
+	};
+	Progress progress(Target t) const;
+
 private:
 	/// A clip being played on a target: the audio thread's own
 	struct Player {

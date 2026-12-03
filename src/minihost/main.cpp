@@ -54,6 +54,32 @@ static void run_tasks(PluginHost& host) {
 		t(host);
 }
 
+/**
+ * @brief Tells the REverb plugin where the main and side clips are, for its
+ * controller: "@clip main playing POS FRAMES SOURCE" while one plays (the
+ * source last, a path may hold spaces), "@clip main stopped" once it ends.
+ * Only what changed is sent, so a paused engine sends nothing.
+ */
+static void report_progress(const Engine* e) {
+	static Engine::Progress last[2];
+	for (int t = 0; t < 2; t++) {
+		Engine::Progress p =
+			e ? e->progress(Engine::Target(t)) : Engine::Progress{};
+		Engine::Progress& l = last[t];
+		if (p.playing == l.playing && p.pos == l.pos && p.source == l.source)
+			continue;
+
+		const char* name = t == Engine::MAIN ? "main" : "side";
+		if (p.playing)
+			rv_host_status("clip " + std::string(name) + " playing " +
+						   std::to_string(p.pos) + " " +
+						   std::to_string(p.frames) + " " + p.source);
+		else
+			rv_host_status("clip " + std::string(name) + " stopped");
+		l = std::move(p);
+	}
+}
+
 static void on_signal(int) { g_quit = true; }
 
 // The format comes from the caller: the REverb plugin passes what it detected
@@ -115,9 +141,10 @@ static void usage(const char* argv0) {
 		"      impulse[:LEN_MS[:DBFS]]     default impulse:1000:0\n"
 		"      noise[:LEN_MS[:DBFS]]       default noise:1000:-12\n"
 		"      silence                     stops it at once\n"
-		"      FILE.wav                    PCM or float, mono or stereo,\n"
+		"      FILE.wav[:GAIN_DB]          PCM or float, mono or stereo,\n"
 		"                                  not resampled (the rest of the\n"
-		"                                  line, quotes optional)\n"
+		"                                  line, quotes optional), gain\n"
+		"                                  -120 to +24 dB (default 0)\n"
 		"  'note KEY[:LEN_MS[:VELOCITY]]', KEY 0..127 or C4 (60), F#3, Bb2;\n"
 		"      default C4:1000:0.8, held for half its length; 'note off'\n"
 		"  'loop N' plays the last signal or note N times (0: until\n"
@@ -206,8 +233,37 @@ static void input_command(Engine* e, const std::string& line) {
 		const std::string kind = spec.substr(0, spec.find(':'));
 		const bool basic =
 			kind == "sine" || kind == "impulse" || kind == "noise";
-		if (auto c = basic ? audio::make_signal(spec, e->sample_rate(), &err)
-						   : audio::load_wav(spec, e->sample_rate(), &err))
+		if (basic) {
+			if (auto c = audio::make_signal(spec, e->sample_rate(), &err))
+				e->play(t, std::move(c));
+			else
+				rv_host_log("%s", err.c_str());
+			return;
+		}
+
+		std::string path = spec;
+		double gain = 0.0;
+		const size_t colon = spec.rfind(':'), dot = spec.rfind('.');
+
+		if (colon != std::string::npos && dot != std::string::npos &&
+			colon > dot) {
+			char* end = nullptr;
+			const double g = std::strtod(spec.c_str() + colon + 1, &end);
+
+			if (end != spec.c_str() + colon + 1 && *end == 0) {
+				if (g < -120.0 || g > 24.0) {
+					rv_host_log("a file's gain is -120 to +24 dB");
+					return;
+				}
+				path = spec.substr(0, colon);
+				gain = g;
+			}
+		}
+
+		if (path.size() >= 2 && path.front() == '"' && path.back() == '"')
+			path = path.substr(1, path.size() - 2); // "a b.wav":-6
+
+		if (auto c = audio::load_wav(path, e->sample_rate(), &err, gain))
 			e->play(t, std::move(c));
 		else
 			rv_host_log("%s", err.c_str());
@@ -553,6 +609,7 @@ int main(int argc, char** argv) {
 			run_tasks(*host);
 			log_edits(*host);
 			editor_window_tick(*host);
+			report_progress(engine.get());
 			if (g_info.exchange(false)) {
 				host->describe();
 				if (engine) engine->describe();

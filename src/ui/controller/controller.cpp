@@ -1,8 +1,9 @@
 /**
  * @file controller.cpp
  * @brief Opens the REverb controller: an IDA container with the REverb icon,
- * filled by the Qt module (src/ui/controller/qt, built next to the plugin). The plugin itself has no Qt dependency: the module is
- * loaded on first use, and only in IDA's GUI.
+ * filled by the Qt module (src/ui/controller/qt, built next to the plugin). The
+ * plugin itself has no Qt dependency: the module is loaded on first use, and
+ * only in IDA's GUI.
  */
 // channel.hpp first: winsock2.h must come before windows.h
 #include "debugger/channel.hpp"
@@ -12,6 +13,7 @@
 #include "ui/views/panel.hpp"
 #include "qt/rv_qt.h"
 #include <kernwin.hpp>
+#include <registry.hpp>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -39,7 +41,22 @@ int send(const char* command) {
 	return 0;
 }
 
-const rv_qt_host_t kHost = { RV_QT_API_VERSION, send };
+const char REG_KEY[] = "REverb";
+
+const char* load(const char* key) {
+	static qstring value;
+	value.clear();
+	reg_read_string(&value, key, REG_KEY);
+	return value.c_str();
+}
+
+void save(const char* key, const char* value) {
+	reg_write_string(key, value, REG_KEY);
+}
+
+const rv_qt_host_t kHost = { RV_QT_API_VERSION, send, load, save };
+
+rv_qt_status_fn g_status = nullptr;
 
 /// The module's entry, loaded once and kept until IDA exits (unloading Qt
 /// code that may have left objects around isn't safe)
@@ -63,6 +80,7 @@ rv_qt_controller_fn load_module() {
 	}
 
 	fn = (rv_qt_controller_fn)(void*)GetProcAddress(h, RV_QT_CONTROLLER);
+	g_status = (rv_qt_status_fn)(void*)GetProcAddress(h, RV_QT_STATUS);
 #else
 	void* h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
 	if (h == nullptr) {
@@ -71,6 +89,7 @@ rv_qt_controller_fn load_module() {
 	}
 
 	fn = (rv_qt_controller_fn)dlsym(h, RV_QT_CONTROLLER);
+	g_status = (rv_qt_status_fn)dlsym(h, RV_QT_STATUS);
 #endif
 	if (fn == nullptr) rv_log("%s has no " RV_QT_CONTROLLER, path);
 	return fn;
@@ -105,6 +124,10 @@ void toggle() {
 
 void close() {
 	if (TWidget* w = find_widget(TITLE)) close_widget(w, 0);
+}
+
+void status(const char* line) {
+	if (g_status != nullptr) g_status(line);
 }
 
 } // namespace rv::controller

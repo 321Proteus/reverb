@@ -19,7 +19,8 @@ constexpr double MAX_DURATION = 60000;
  * a note held for the first half of it
  */
 struct Clip {
-	std::string name; ///< The spec, with the defaults filled in
+	std::string name;	///< The spec, with the defaults filled in
+	std::string source; ///< A clip's path as given, empty for others
 	uint32_t frames = 0;
 
 	// Audio: frames samples each
@@ -55,11 +56,11 @@ std::shared_ptr<const Clip> make_note(
 
 /**
  * @brief A WAV file as a clip: 8 to 32-bit PCM or 32/64-bit float, mono (to
- * both sides) or more (the first two channels), up to 600 s. Its sample rate
- * isn't converted. Logs what it read (wav.cpp).
+ * both sides) or more (the first two channels), up to 600 s, @p gain_db
+ * applied. Its sample rate isn't converted. Logs what it read (wav.cpp).
  * @return nullptr with the reason in @p err for a file it can't use
  */
-std::shared_ptr<const Clip> load_wav(
-	const std::string& path, double sample_rate, std::string* err);
+std::shared_ptr<const Clip> load_wav(const std::string& path,
+	double sample_rate, std::string* err, double gain_db = 0.0);
 
 } // namespace rv::host::audio

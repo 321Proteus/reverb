@@ -1,5 +1,6 @@
 #include "clip.hpp"
 #include "minihost/host.hpp"
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -54,8 +55,8 @@ std::string base_name(const std::string& path) {
 
 } // namespace
 
-std::shared_ptr<const Clip> load_wav(
-	const std::string& path, double sample_rate, std::string* err) {
+std::shared_ptr<const Clip> load_wav(const std::string& path,
+	double sample_rate, std::string* err, double gain_db) {
 
 	std::FILE* f = std::fopen(path.c_str(), "rb");
 	if (!f) {
@@ -136,7 +137,13 @@ std::shared_ptr<const Clip> load_wav(
 
 	auto c = std::make_shared<Clip>();
 	c->name = name;
+	c->source = path;
 	c->frames = frames;
+	if (gain_db != 0.0) {
+		char g[32];
+		std::snprintf(g, sizeof(g), " (%+.1f dB)", gain_db);
+		c->name += g;
+	}
 	c->left.resize(frames);
 	c->right.resize(frames);
 
@@ -147,6 +154,14 @@ std::shared_ptr<const Clip> load_wav(
 		c->left[i] = sample(p, format, bits);
 		c->right[i] =
 			channels > 1 ? sample(p + step, format, bits) : c->left[i];
+	}
+
+	if (gain_db != 0.0) {
+		const float g = float(std::pow(10.0, gain_db / 20.0));
+		for (uint32_t i = 0; i < frames; i++) {
+			c->left[i] *= g;
+			c->right[i] *= g;
+		}
 	}
 
 	rv_host_log("%s: %u Hz, %u channel%s, %u-bit %s, %.2f s (%u frames)%s%s",

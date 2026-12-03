@@ -14,4 +14,10 @@ void toggle();
 /** @brief Closes the controller (on plugin unload) */
 void close();
 
+/**
+ * @brief A status line from reverb-minihost (an "@" line, without the "@"):
+ * clip progress for the controller. "reset" when it disconnects.
+ */
+void status(const char* line);
+
 } // namespace rv::controller
