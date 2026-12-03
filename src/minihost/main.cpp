@@ -39,7 +39,7 @@ static void post_task(std::function<void(PluginHost&)> task) {
 	bool on_main = false;
 	const char* phase = step_waiting(&on_main);
 	if (on_main)
-		rv_host_log("ueued: runs once the step before %s goes on", phase);
+		rv_host_log("Queued: runs once the step before %s goes on", phase);
 	std::lock_guard<std::mutex> lock(g_tasks_mutex);
 	g_tasks.push_back(std::move(task));
 }
