@@ -32,6 +32,12 @@ bool configure_minihost(InterfaceSet formats, bool keep = false);
  */
 bool reconfigure_minihost(bool keep = false);
 
+/**
+ * @brief The plugin's own directory (plugins/reverb/), where the minihost
+ * and the Qt module are
+ */
+bool plugin_dir(qstring* out);
+
 /** @brief The hostable formats configure_minihost() last saw, best first */
 std::vector<Interface> hostable_formats();
 

@@ -4,6 +4,7 @@
 #include "core/log.hpp"
 #include "launch.hpp"
 #include "settings.hpp"
+#include "ui/controller/controller.hpp"
 #include <kernwin.hpp>
 #include <loader.hpp>
 #include <pro.h>
@@ -14,6 +15,7 @@
 #include "mh_info_svg_embed.h"
 #include "mh_mute_svg_embed.h"
 #include "mh_pause_svg_embed.h"
+#include "mh_piano_svg_embed.h"
 #include "mh_play_svg_embed.h"
 #include "mh_quit_svg_embed.h"
 #include "mh_settings_svg_embed.h"
@@ -221,6 +223,17 @@ bool edit_settings() {
 	return true;
 }
 
+// Opens or closes the controller (doesn't require the minihost)
+struct controller_ah_t : public action_handler_t {
+	int idaapi activate(action_activation_ctx_t*) override {
+		controller::toggle();
+		return 0;
+	}
+	action_state_t idaapi update(action_update_ctx_t*) override {
+		return AST_ENABLE_ALWAYS;
+	}
+};
+
 struct settings_ah_t : public action_handler_t {
 	int idaapi activate(action_activation_ctx_t*) override {
 		edit_settings();
@@ -237,6 +250,7 @@ command_ah_t g_params("params"), g_next("next"), g_play("play"),
 blocks_ah_t g_blocks;
 typed_ah_t g_typed;
 settings_ah_t g_settings;
+controller_ah_t g_controller;
 
 struct control_t {
 	const char* name;
@@ -265,6 +279,9 @@ control_t g_controls[] = {
 		RV_MH_GUI_SVG, true, true, -1 },
 	{ "reverb:mh_mute", "Mute audio", "Mute or unmute the audio output",
 		&g_mute, RV_MH_MUTE_SVG, true, true, -1 },
+	{ "reverb:mh_controller", "Controller",
+		"A piano that plays notes or signals into the plugin", &g_controller,
+		RV_MH_PIANO_SVG, true, false, -1 },
 	{ "reverb:mh_quit", "Quit", "Unload the plugin and end the minihost",
 		&g_quit, RV_MH_QUIT_SVG, true, true, -1 },
 	{ "reverb:mh_gui_close", "Close plugin GUI", "Close the plugin's editor",
@@ -305,6 +322,7 @@ void refresh_controls() {
 }
 
 void term_controls() {
+	controller::close();
 	for (control_t& c : g_controls) {
 		if (c.toolbar) detach_action_from_toolbar(kToolbar, c.name);
 		detach_action_from_menu(kMenuPath, c.name);

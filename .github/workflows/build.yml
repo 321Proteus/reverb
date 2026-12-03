@@ -69,6 +69,21 @@ jobs:
         with:
           cmake-version: "4.2.x"
 
+      # reverb-qt is built against IDA's own Qt (a namespaced build): the
+      # headers must be the same minor version. IDA 9.2 to 9.5 all run Qt
+      # 6.8.2; if a release moves on, pick the version per matrix.ida here
+      # (the module refuses to open on a mismatch).
+      - name: Qt headers
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.2"
+          archives: qtbase
+          cache: true
+
+      - name: OpenGL headers (Qt6Gui's CMake package wants them)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgl-dev libegl-dev libxkbcommon-dev
+
       - name: Build
         shell: bash
         env:
@@ -82,7 +97,8 @@ jobs:
           cmake -B build -S . \
             "${generator_args[@]}" \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DQt6_DIR="$QT_ROOT_DIR/lib/cmake/Qt6"
           cmake --build build --config Release
 
       - name: Collect artifacts
@@ -102,6 +118,12 @@ jobs:
             -exec cp -v {} artifacts/ \; || true
           ls artifacts | grep -E '^reverb-minihost' > /dev/null \
             || { echo "No reverb-minihost binary found"; exit 1; }
+          # reverb-qt, the Qt controller
+          find ida-sdk/bin build -type f \
+            \( -name 'reverb-qt.so' -o -name 'reverb-qt.dll' -o -name 'reverb-qt.dylib' \) \
+            -exec cp -v {} artifacts/ \; || true
+          ls artifacts | grep -E '^reverb-qt\.' > /dev/null \
+            || { echo "No reverb-qt module found"; exit 1; }
           cp -r assets README.md LICENSE artifacts/
           jq '.plugin.idaVersions = "==${{ matrix.ida }}"' ida-plugin.json > artifacts/ida-plugin.json
 
@@ -160,7 +182,8 @@ jobs:
           mkdir -p pkg
           cp -R "${p}-linux/." pkg/
           cp "${p}-windows/reverb.dll" "${p}-windows/reverb-minihost.exe" pkg/
-          for f in reverb.dylib reverb-minihost-macos; do
+          cp "${p}-windows/reverb-qt.dll" pkg/
+          for f in reverb.dylib reverb-minihost-macos reverb-qt.dylib; do
             llvm-lipo -create "${p}-macos-arm64/$f" "${p}-macos-x64/$f" \
               -output "pkg/$f"
           done

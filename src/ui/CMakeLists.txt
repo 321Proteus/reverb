@@ -26,3 +26,5 @@ rv_embed_header(
     RV_LOGO_SVG
     ${RV_GENERATED_DIR}/logo_svg_embed.h
 )
+
+add_subdirectory(controller/qt)

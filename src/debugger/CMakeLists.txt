@@ -14,7 +14,7 @@ target_sources(reverb PRIVATE
 )
 
 # The minihost control icons
-foreach(ICON IN ITEMS play pause blocks step info quit settings gui mute)
+foreach(ICON IN ITEMS play pause blocks step info quit settings gui mute piano)
     string(TOUPPER "${ICON}" ICON_UPPER)
     rv_embed_header(
         ${CMAKE_SOURCE_DIR}/assets/minihost/${ICON}.svg

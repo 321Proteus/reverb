@@ -60,8 +60,7 @@ static const char* target_host_name() {
 static const Interface kHostable[] = { Interface::VST3, Interface::CLAP,
 	Interface::VST2 };
 
-// Directory of the module this code is in (the plugin's own path)
-static bool plugin_dir(qstring* out) {
+bool plugin_dir(qstring* out) {
 	char path[QMAXPATH] = {};
 #ifdef _WIN32
 	HMODULE h = nullptr;
