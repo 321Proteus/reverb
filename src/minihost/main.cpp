@@ -1,3 +1,4 @@
+#include "core/commands.hpp"
 #include "audio/audio.hpp"
 #include "engine.hpp"
 #include "formats/host.hpp"
@@ -82,6 +83,59 @@ static void report_progress(const Engine* e) {
 
 static void on_signal(int) { g_quit = true; }
 
+/**
+ * @brief The commands (core/commands.hpp): each in its group, or @p only in
+ * detail. Empty if there's no such command.
+ */
+static std::string help_text(const std::string& only) {
+	std::string out;
+	char line[512];
+
+	if (!only.empty()) {
+		const cmd::command_t* c = cmd::find(only.c_str());
+		if (c == nullptr) return out;
+		std::snprintf(line, sizeof(line), "%s: %s\n", c->syntax, c->what);
+		out = line;
+		if (c->details) out += std::string(c->details) + "\n";
+		return out;
+	}
+
+	const char* group = nullptr;
+	for (const cmd::command_t& c : cmd::COMMANDS) {
+		if (group == nullptr || std::strcmp(group, c.group) != 0) {
+			group = c.group;
+			out += std::string(group) + ":\n";
+		}
+		// A long syntax gets a line of its own
+		if (std::strlen(c.syntax) > 28)
+			std::snprintf(
+				line, sizeof(line), "  %s\n  %-28s %s\n", c.syntax, "", c.what);
+		else
+			std::snprintf(line, sizeof(line), "  %-28s %s\n", c.syntax, c.what);
+		out += line;
+	}
+	out += "'help COMMAND' explains one; quit also takes q or exit, next n, "
+		   "info i\n";
+	return out;
+}
+
+/// Logs @p text line by line
+static void log_lines(const std::string& text) {
+	for (size_t at = 0; at < text.size();) {
+		size_t end = text.find('\n', at);
+		if (end == std::string::npos) end = text.size();
+		rv_host_log("%s", text.substr(at, end - at).c_str());
+		at = end + 1;
+	}
+}
+
+/// "usage: ..." for command @p name
+static void log_usage(const char* name) {
+	const cmd::command_t* c = cmd::find(name);
+	rv_host_log(
+		"usage: %s ('help %s' explains it)", c ? c->syntax : name, name);
+}
+
 // The format comes from the caller: the REverb plugin passes what it detected
 // in the database (see src/debug/launch.cpp)
 static void usage(const char* argv0) {
@@ -138,28 +192,9 @@ static void usage(const char* argv0) {
 		"it in IDA's Output window)\n"
 		"  -h, --help\n"
 		"\n"
-		"While running: 'info', 'play', 'pause', 'blocks N', 'quit' (or "
-		"Ctrl-C),\n"
-		"  'params [part of a name]', 'set <index|#id|name> <0..1>',\n"
-		"  'save FILE' and 'load FILE' (the state blob),\n"
-		"  'gui' and 'gui close' (the plugin's editor),\n"
-		"  'mute', 'unmute' and 'volume [dB]' (the audio output, -90 to 0).\n"
-		"\n"
-		"Input, each played once (fields after a colon are optional):\n"
-		"  'signal [main|side] SPEC' on the main input or the sidechain:\n"
-		"      sine[:LEN_MS[:HZ[:DBFS]]]   default sine:1000:440:-12\n"
-		"      impulse[:LEN_MS[:DBFS]]     default impulse:1000:0\n"
-		"      noise[:LEN_MS[:DBFS]]       default noise:1000:-12\n"
-		"      silence                     stops it at once\n"
-		"      FILE.wav[:GAIN_DB]          PCM or float, mono or stereo,\n"
-		"                                  not resampled (the rest of the\n"
-		"                                  line, quotes optional), gain\n"
-		"                                  -120 to +24 dB (default 0)\n"
-		"  'note KEY[:LEN_MS[:VELOCITY]]', KEY 0..127 or C4 (60), F#3, Bb2;\n"
-		"      default C4:1000:0.8, held for half its length; 'note off'\n"
-		"  'loop N' plays the last signal or note N times (0: until\n"
-		"      'endloop'); 'endloop' ends loops after their current pass\n"
-		"  'signal' alone shows what plays (as 'info' does).\n");
+		"Commands while running (standard input, or IDA's REverb command "
+		"line):\n");
+	std::printf("%s", help_text("").c_str());
 }
 
 /** @brief Sets the host identity value @p a names; false if none does */
@@ -195,7 +230,7 @@ static void audio_command(Engine* e, const std::string& line) {
 		char* end = nullptr;
 		const double db = std::strtod(line.c_str() + 7, &end);
 		if (end == line.c_str() + 7 || *end != 0) {
-			rv_host_log("usage: volume [dB], -90 to 0");
+			log_usage("volume");
 			return;
 		}
 		s->set_volume_db(db);
@@ -243,7 +278,7 @@ static void input_command(Engine* e, const std::string& line) {
 			spec = spec.substr(1, spec.size() - 2);
 
 		if (spec.empty()) {
-			rv_host_log("usage: signal [main|side] SPEC|FILE.wav (see --help)");
+			log_usage("signal");
 			return;
 		}
 
@@ -293,7 +328,7 @@ static void input_command(Engine* e, const std::string& line) {
 
 	} else if (w[0] == "note") {
 		if (w.size() != 2) {
-			rv_host_log("usage: note KEY[:LEN_MS[:VELOCITY]] or note off");
+			log_usage("note");
 			return;
 		}
 
@@ -312,8 +347,7 @@ static void input_command(Engine* e, const std::string& line) {
 		char* end = nullptr;
 		const long long n =
 			w.size() == 2 ? std::strtoll(w[1].c_str(), &end, 10) : -1;
-		if (n < 0 || *end != 0)
-			rv_host_log("usage: loop N, N times in all (0: until 'endloop')");
+		if (n < 0 || *end != 0) log_usage("loop");
 		else
 			e->loop(n);
 
@@ -355,13 +389,16 @@ static void handle_command(const std::string& line) {
 		if (e) e->play();
 		rv_host_log(e ? "playing" : "step mode off");
 
-	} else if (e && line == "pause") {
-		e->pause();
-		rv_host_log("paused");
+	} else if (line == "pause") {
+		if (e) e->pause();
+		rv_host_log(e ? "paused" : "not processing: nothing to pause");
 
 	} else if (line == "params" || line.rfind("params ", 0) == 0) {
 		const std::string filter = line.size() > 7 ? line.substr(7) : "";
 		post_task([filter](PluginHost& h) { list_params(h, filter); });
+
+	} else if (line == "set") {
+		log_usage("set");
 
 	} else if (line.rfind("set ", 0) == 0) {
 		// The value is the last word: a name may hold spaces
@@ -370,9 +407,12 @@ static void handle_command(const std::string& line) {
 		char* end = nullptr;
 		const double v = std::strtod(line.c_str() + sp + 1, &end);
 		if (which.empty() || end == line.c_str() + sp + 1 || *end != 0)
-			rv_host_log("usage: set <index|#id|name> <0..1>");
+			log_usage("set");
 		else
 			post_task([which, v](PluginHost& h) { set_param(h, which, v); });
+
+	} else if (line == "save" || line == "load") {
+		log_usage(line.c_str());
 
 	} else if (line.rfind("save ", 0) == 0 || line.rfind("load ", 0) == 0) {
 		const bool save = line[0] == 's';
@@ -399,16 +439,34 @@ static void handle_command(const std::string& line) {
 	} else if (line == "gui close") {
 		post_task([](PluginHost& h) { close_editor_window(h); });
 
-	} else if (e && line.rfind("blocks ", 0) == 0) {
-		const long long n = std::atoll(line.c_str() + 7);
-		e->run_blocks(n);
-		rv_host_log("running %lld blocks", n);
+	} else if (line == "blocks" || line.rfind("blocks ", 0) == 0) {
+		char* end = nullptr;
+		const long long n =
+			line.size() > 7 ? std::strtoll(line.c_str() + 7, &end, 10) : -1;
+		if (n < 1 || *end != 0) log_usage("blocks");
+		else if (!e)
+			rv_host_log("not processing: no blocks to run");
+		else {
+			e->run_blocks(n);
+			rv_host_log("running %lld blocks", n);
+		}
 
-	} else if (!line.empty())
-		rv_host_log("unknown command '%s'; commands: info, next, run, play, "
-					"params, set, save, load, gui, mute, unmute, volume, "
-					"signal, note, loop, endloop, quit%s",
-			line.c_str(), e ? ", pause, blocks N" : "");
+	} else if (line == "help" || line.rfind("help ", 0) == 0) {
+		const std::string which = line.size() > 5 ? line.substr(5) : "";
+		const std::string text = help_text(which);
+		if (text.empty())
+			rv_host_log("no command '%s' ('help' lists them)", which.c_str());
+		else
+			log_lines(text);
+
+	} else if (!line.empty()) {
+		const std::string first = line.substr(0, line.find(' '));
+		if (cmd::find(first.c_str()) != nullptr) // known, but written wrong
+			log_usage(first.c_str());
+		else
+			rv_host_log(
+				"unknown command '%s' ('help' lists them)", line.c_str());
+	}
 }
 
 static void command_thread() {
@@ -621,7 +679,8 @@ int main(int argc, char** argv) {
 		engine->describe();
 
 	} else if (!once) {
-		rv_host_log("plugin is alive (pid %d): 'info', 'quit'", (int)getpid());
+		rv_host_log("plugin is alive (pid %d): 'help' lists the commands",
+			(int)getpid());
 
 		while (!g_quit) {
 			host->idle();

@@ -6,6 +6,7 @@
  */
 #include "cli.hpp"
 #include "channel.hpp"
+#include "core/commands.hpp"
 #include "core/log.hpp"
 #include <dbg.hpp>
 #include <kernwin.hpp>
@@ -14,49 +15,7 @@ namespace rv::debug {
 
 namespace {
 
-struct word_t {
-	const char* text;
-	const char* hint;
-};
-
-// The minihost's commands (see handle_command in src/minihost/main.cpp)
-const word_t kCommands[] = {
-	{ "info", "the plugin, the engine, the input and the audio output" },
-	{ "play", "run blocks until paused; ends step mode" },
-	{ "pause", "stop running blocks" },
-	{ "blocks", "blocks N: run N blocks, then pause" },
-	{ "next", "go on to the next lifecycle phase (step mode)" },
-	{ "run", "end step mode" },
-	{ "params", "params [part of a name]: list the parameters" },
-	{ "set", "set <index|#id|name> <0..1>: set a parameter" },
-	{ "save", "save FILE: the plugin's state blob" },
-	{ "load", "load FILE: the plugin's state blob" },
-	{ "gui", "open the plugin's editor; gui close closes it" },
-	{ "mute", "mute the audio output; mute toggle" },
-	{ "unmute", "unmute the audio output" },
-	{ "volume", "volume [dB]: -90 to 0" },
-	{ "signal", "signal [main|side] SPEC|FILE.wav: play into an input" },
-	{ "note", "note KEY[:LEN_MS[:VELOCITY]] or note off" },
-	{ "loop", "loop N: play the last signal or note N times (0: forever)" },
-	{ "endloop", "end every loop after its current pass" },
-	{ "quit", "unload the plugin and end the minihost" },
-};
-
-const word_t kTargets[] = {
-	{ "main", "the main input" },
-	{ "side", "the sidechain (every input bus after the first)" },
-};
-
-const word_t kSignals[] = {
-	{ "sine", "sine[:LEN_MS[:HZ[:DBFS]]], default sine:1000:440:-12" },
-	{ "impulse", "impulse[:LEN_MS[:DBFS]], default impulse:1000:0" },
-	{ "noise", "noise[:LEN_MS[:DBFS]], default noise:1000:-12" },
-	{ "silence", "stop at once" },
-};
-
-const word_t kNoteOff[] = { { "off", "stop the note" } };
-const word_t kGuiClose[] = { { "close", "close the plugin's editor" } };
-const word_t kToggle[] = { { "toggle", "mute or unmute" } };
+using cmd::word_t;
 
 /// @p line split at spaces
 qstrvec_t words(const qstring& line) {
@@ -84,17 +43,35 @@ bool idaapi execute_line(const char* line) {
 	return true;
 }
 
-template <size_t N>
-void add_matches(cli_completions_t* out, const word_t (&list)[N],
+void add_matches(cli_completions_t* out, const word_t* list, size_t count,
 	const qstring& prefix, size_t max) {
 
-	for (const word_t& w : list) {
+	for (size_t i = 0; i < count; i++) {
 		if (out->size() >= max) return;
-
+		const word_t& w = list[i];
 		if (qstrncmp(w.text, prefix.c_str(), prefix.length()) != 0) continue;
 		cli_completion_t& c = out->entries.push_back();
 		c.text = w.text;
 		c.hint = w.hint;
+	}
+}
+
+template <size_t N>
+void add_matches(cli_completions_t* out, const word_t (&list)[N],
+	const qstring& prefix, size_t max) {
+	add_matches(out, list, N, prefix, max);
+}
+
+/// The command names: the syntax and what it does as the hint
+void add_commands(
+	cli_completions_t* out, const qstring& prefix, size_t max) {
+	for (const cmd::command_t& c : cmd::COMMANDS) {
+		if (out->size() >= max) return;
+		if (qstrncmp(c.name, prefix.c_str(), prefix.length()) != 0) continue;
+		cli_completion_t& e = out->entries.push_back();
+		e.text = c.name;
+		e.hint.sprnt("%s: %s", c.syntax, c.what);
+		if (c.details) e.doc = c.details;
 	}
 }
 
@@ -114,20 +91,19 @@ bool idaapi find_completions(
 	out->match_end = x;
 
 	if (prev.empty()) {
-		add_matches(out, kCommands, prefix, max_results);
+		add_commands(out, prefix, max_results);
 
 	} else if (prev[0] == "signal") {
-		if (prev.size() == 1) add_matches(out, kTargets, prefix, max_results);
+		if (prev.size() == 1) add_matches(out, cmd::TARGETS, prefix, max_results);
 		if (prev.size() == 1 ||
 			(prev.size() == 2 && (prev[1] == "main" || prev[1] == "side")))
-			add_matches(out, kSignals, prefix, max_results);
+			add_matches(out, cmd::SIGNALS, prefix, max_results);
 
 	} else if (prev.size() == 1) {
-		if (prev[0] == "note") add_matches(out, kNoteOff, prefix, max_results);
-		else if (prev[0] == "gui")
-			add_matches(out, kGuiClose, prefix, max_results);
-		else if (prev[0] == "mute")
-			add_matches(out, kToggle, prefix, max_results);
+		if (prev[0] == "help") add_commands(out, prefix, max_results);
+		else if (const cmd::command_t* c = cmd::find(prev[0].c_str());
+				 c != nullptr && c->words != nullptr)
+			add_matches(out, c->words, c->word_count, prefix, max_results);
 	}
 
 	return !out->empty();
@@ -138,8 +114,7 @@ const cli_t kCli = {
 	0,
 	"REverb",
 	"REverb - reverb-minihost commands",
-	"Enter a reverb-minihost command (Tab completes; info, signal, note, "
-	"loop, ...)",
+	"Enter a reverb-minihost command ('help' lists them, Tab completes)",
 	execute_line,
 	nullptr, // keydown
 	nullptr, // find_completions, deprecated
