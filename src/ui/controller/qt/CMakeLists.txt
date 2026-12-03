@@ -9,8 +9,9 @@ endif()
 message(STATUS "reverb-qt: Qt ${Qt6_VERSION} headers from ${Qt6_DIR}")
 
 add_library(reverb-qt SHARED
-    controller.cpp
     rv_qt.h
+    controller.cpp
+    components.hpp
 )
 
 set_target_properties(reverb-qt PROPERTIES
