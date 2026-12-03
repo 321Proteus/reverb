@@ -1,5 +1,6 @@
 #include "core/commands.hpp"
 #include "audio/audio.hpp"
+#include "crash.hpp"
 #include "engine.hpp"
 #include "formats/host.hpp"
 #include "gui/editor.hpp"
@@ -604,6 +605,7 @@ int main(int argc, char** argv) {
 
 	opts.bundle_path = bundle_root(path);
 	opts.binary_path = resolve_binary(path);
+	install_crash_handler(opts.binary_path);
 
 	rv_host_log("pid %d, %s %s", (int)getpid(), get_interface_name(*format),
 		opts.binary_path.c_str());
@@ -649,6 +651,7 @@ int main(int argc, char** argv) {
 	}
 
 	host->describe();
+	install_crash_handler(opts.binary_path); // a plugin may have put its own
 
 	// Before activation, as a host restoring a project does
 	if (!state_file.empty() && !g_quit) {

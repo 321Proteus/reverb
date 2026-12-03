@@ -1,5 +1,7 @@
 add_executable(reverb-minihost
     main.cpp
+    crash.cpp
+    crash.hpp
     engine.cpp
     engine.hpp
     host.cpp

@@ -1,4 +1,5 @@
 #include "engine.hpp"
+#include "crash.hpp"
 #include "detect.hpp"
 #include <algorithm>
 #include <chrono>
@@ -360,6 +361,7 @@ bool Engine::wait_for_room() {
 
 void Engine::thread_main() {
 	t_audio = true;
+	prepare_thread_for_crashes();
 	const ProcessSetup s = opts_.setup;
 	std::vector<NoteEvent> notes;
 

@@ -13,6 +13,17 @@
 #include <mutex>
 #include <thread>
 #include "core/util.hpp"
+#include "crash.hpp"
+
+#ifdef _WIN32
+#include <io.h>
+#define rv_write _write
+#define rv_fileno _fileno
+#else
+#include <unistd.h>
+#define rv_write ::write
+#define rv_fileno fileno
+#endif
 
 static std::FILE* g_log_file = nullptr;
 static rv::net::sock_t g_channel = rv::net::BADSOCK;
@@ -54,6 +65,20 @@ void rv_host_status(const std::string& line) {
 
 	const std::string out = "@" + line + "\n";
 	rv::net::send_all(g_channel, out.data(), out.size());
+}
+
+// The crashing thread may hold the lock or break the heap. Allocation and locks
+// are skipped here. A line another thread writes at once may get mixed in
+void rv::host::crash_log(const char* line) {
+	char out[1024];
+	const int n = std::snprintf(out, sizeof(out), "[minihost] %s\n", line);
+	if (n <= 0) return;
+	const unsigned size = unsigned(n < int(sizeof(out)) ? n : sizeof(out) - 1);
+
+	(void)!rv_write(1, out, size);
+	if (g_log_file != nullptr)
+		(void)!rv_write(rv_fileno(g_log_file), out, size);
+	if (g_channel != rv::net::BADSOCK) rv::net::send_all(g_channel, out, size);
 }
 
 namespace rv::host {
