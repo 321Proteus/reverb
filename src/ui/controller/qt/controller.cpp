@@ -320,22 +320,29 @@ private:
 	void press(int key) {
 		sent_signal_ = g_set.signal;
 		sent_side_ = g_set.side;
-		char cmd[128];
+
+		const auto num = [](double v, int decimals) {
+			return QString::number(v, 'f', decimals);
+		};
+		const QString len = QString::number(MAX_DURATION);
+		QString cmd;
 
 		if (!g_set.signal) {
-			std::snprintf(cmd, sizeof(cmd), "note %d:%d:%.2f", key,
-				MAX_DURATION, g_set.velocity);
+			cmd = QString("note %1:%2:%3")
+					  .arg(key)
+					  .arg(len, num(g_set.velocity, 2));
 		} else {
-			const char* bus = g_set.side ? "side" : "main";
+			const QString bus = g_set.side ? "side" : "main";
 			if (g_set.wave == 0)
-				std::snprintf(cmd, sizeof(cmd), "signal %s sine:%d:%.2f:%.1f",
-					bus, MAX_DURATION, 440.0 * std::pow(2.0, (key - 69) / 12.0),
-					g_set.db);
+				cmd = QString("signal %1 sine:%2:%3:%4")
+						  .arg(bus, len,
+							  num(440.0 * std::pow(2.0, (key - 69) / 12.0), 2),
+							  num(g_set.db, 1));
 			else
-				std::snprintf(cmd, sizeof(cmd), "signal %s %s:%d:%.1f", bus,
-					kWaves[g_set.wave], MAX_DURATION, g_set.db);
+				cmd = QString("signal %1 %2:%3:%4")
+						  .arg(bus, kWaves[g_set.wave], len, num(g_set.db, 1));
 		}
-		send(cmd);
+		send(cmd.toUtf8().constData());
 	}
 
 	void release() {
