@@ -319,4 +319,4 @@ static bool idaapi run(size_t) {
 }
 
 plugin_t PLUGIN = { IDP_INTERFACE_VERSION, 0, init, term, run,
-	"REverb - the virtual instrument RE toolkit", "", "reverb", "" };
+	"REverb - the virtual instrument RE toolkit", "", "REverb", "" };
