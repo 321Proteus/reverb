@@ -386,8 +386,8 @@ struct IAttributeList_vtbl {
 		IAttributeList* self, const char* id, TChar* string, uint32 bytes);
 	tresult(RV_PLUGIN_API* setBinary)(
 		IAttributeList* self, const char* id, const void* data, uint32 bytes);
-	tresult(RV_PLUGIN_API* getBinary)(IAttributeList* self, const char* id,
-		const void** data, uint32* bytes);
+	tresult(RV_PLUGIN_API* getBinary)(
+		IAttributeList* self, const char* id, const void** data, uint32* bytes);
 };
 struct IAttributeList {
 	IAttributeList_vtbl* __vftable;

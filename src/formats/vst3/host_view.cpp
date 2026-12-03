@@ -65,12 +65,11 @@ tresult RV_PLUGIN_API loop_remove_fd(IRunLoop*, IEventHandler* h) {
 	return kResultTrue;
 }
 
-tresult RV_PLUGIN_API loop_add_timer(
-	IRunLoop*, ITimerHandler* h, uint64_t ms) {
+tresult RV_PLUGIN_API loop_add_timer(IRunLoop*, ITimerHandler* h, uint64_t ms) {
 	if (h == nullptr) return kResultFalse;
-	const uint32_t id = host::gui::add_timer(
-		uint32_t(std::min<uint64_t>(ms, 0xFFFFFFFFu)),
-		[h] { h->__vftable->onTimer(h); });
+	const uint32_t id =
+		host::gui::add_timer(uint32_t(std::min<uint64_t>(ms, 0xFFFFFFFFu)),
+			[h] { h->__vftable->onTimer(h); });
 	rv_host_log("IRunLoop::registerTimer(%p, %llu ms)", (void*)h,
 		(unsigned long long)ms);
 
@@ -113,8 +112,7 @@ tresult RV_PLUGIN_API frame_qi(IPlugFrame* self, const char* iid, void** obj) {
 	return kNoInterface;
 }
 
-tresult RV_PLUGIN_API frame_resize(
-	IPlugFrame*, IPlugView* view, ViewRect* r) {
+tresult RV_PLUGIN_API frame_resize(IPlugFrame*, IPlugView* view, ViewRect* r) {
 	if (view == nullptr || r == nullptr) return kResultFalse;
 	const int w = r->right - r->left, h = r->bottom - r->top;
 	rv_host_log("IPlugFrame::resizeView(%dx%d)", w, h);

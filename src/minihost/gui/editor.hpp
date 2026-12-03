@@ -21,7 +21,8 @@ void close_editor_window(PluginHost& host);
 
 bool editor_window_open();
 
-/** @brief For the main loop: closes the editor once the user closed its window */
+/** @brief For the main loop: closes the editor once the user closed its window
+ */
 void editor_window_tick(PluginHost& host);
 
 /**

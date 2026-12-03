@@ -13,8 +13,8 @@ namespace rv::host::gui {
 namespace {
 
 const wchar_t* const kClassName = L"ReverbMinihostEditor";
-const DWORD kStyle = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU |
-					 WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+const DWORD kStyle =
+	WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 
 LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 	if (msg == WM_CLOSE) {
@@ -92,8 +92,8 @@ std::unique_ptr<Window> create_window(
 		CW_USEDEFAULT, CW_USEDEFAULT, s.cx, s.cy, nullptr, nullptr,
 		GetModuleHandleW(nullptr), nullptr);
 	if (hwnd == nullptr) {
-		*error = "CreateWindowEx failed (" + std::to_string(GetLastError()) +
-				 ")";
+		*error =
+			"CreateWindowEx failed (" + std::to_string(GetLastError()) + ")";
 		return nullptr;
 	}
 	return std::make_unique<Win32Window>(hwnd);
