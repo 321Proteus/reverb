@@ -109,6 +109,10 @@ inline constexpr command_t COMMANDS[] = {
 	{ "endloop", "Input", "endloop", "end every loop after its current pass",
 		nullptr, nullptr, 0 },
 
+	{ "crash", "Testing", "crash",
+		"perform an example plugin crashing behaviour",
+		"Asks the plugin for a text through a null pointer", nullptr, 0 },
+
 	{ "help", "Help", "help [COMMAND]", "list the commands, or explain one",
 		nullptr, nullptr, 0 },
 };

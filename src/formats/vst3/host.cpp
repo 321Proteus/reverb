@@ -384,6 +384,22 @@ public:
 		return false;
 	}
 
+	bool crash() override {
+		if (controller_ == nullptr) {
+			rv_host_log("no edit controller to call");
+			return false;
+		}
+		IEditController_vtbl* v = controller_->__vftable;
+		ParameterInfo info = {};
+		const ParamID id =
+			v->getParameterInfo(controller_, 0, &info) == kResultOk ? info.id
+																	: 0;
+		rv_host_log(
+			"calling getParamStringByValue(%u, 0.5) with a null string", id);
+		v->getParamStringByValue(controller_, id, 0.5, nullptr);
+		return true;
+	}
+
 	void close_editor() override {
 		if (view_ == nullptr) return;
 		release_view();

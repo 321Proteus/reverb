@@ -595,6 +595,16 @@ public:
 		return true;
 	}
 
+	bool crash() override {
+		if (params_ == nullptr) {
+			rv_host_log("no params extension to call");
+			return false;
+		}
+		rv_host_log("calling params.get_info(0) with a null info");
+		params_->get_info(plugin_, 0, nullptr);
+		return true;
+	}
+
 	void close_editor() override {
 		if (!gui_open_) return;
 		gui_->destroy(plugin_);

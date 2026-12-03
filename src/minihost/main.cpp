@@ -461,6 +461,11 @@ static void handle_command(const std::string& line) {
 			rv_host_log("running %lld blocks", n);
 		}
 
+	} else if (line == "crash") {
+		post_task([](PluginHost& h) {
+			if (h.crash()) rv_host_log("No crash observed");
+		});
+
 	} else if (line == "help" || line.rfind("help ", 0) == 0) {
 		const std::string which = line.size() > 5 ? line.substr(5) : "";
 		const std::string text = help_text(which);

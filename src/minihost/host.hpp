@@ -272,6 +272,15 @@ public:
 		return false;
 	}
 
+	/**
+	 * @brief The crash command: asks the plugin for a text through a null
+	 * pointer, as a buggy host would, so it crashes in its own code. Logs
+	 * the call first.
+	 * @return false if there was nothing to call; true if the call returned
+	 * (the plugin checked the pointer)
+	 */
+	virtual bool crash() { return false; }
+
 	/// Undoes load(), also after a partial one
 	virtual void unload() = 0;
 };

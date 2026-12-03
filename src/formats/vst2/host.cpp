@@ -339,6 +339,12 @@ public:
 		return *width > 0 && *height > 0;
 	}
 
+	bool crash() override {
+		rv_host_log("calling effGetEffectName with a null buffer");
+		dispatch(effGetEffectName, 0, 0, nullptr);
+		return true;
+	}
+
 	void close_editor() override {
 		if (!editor_open_) return;
 		dispatch(effEditClose);
