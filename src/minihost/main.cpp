@@ -301,10 +301,18 @@ static void input_command(Engine* e, const std::string& line) {
 
 		std::string path = spec;
 		double gain = 0.0;
-		const size_t colon = spec.rfind(':'), dot = spec.rfind('.');
+
+		const size_t colon = spec.rfind(':');
+		const size_t dot = colon == std::string::npos || colon == 0
+							   ? std::string::npos
+							   : spec.rfind('.', colon - 1);
+
+		const size_t sep = colon == std::string::npos
+							   ? std::string::npos
+							   : spec.find_last_of("/\\", colon);
 
 		if (colon != std::string::npos && dot != std::string::npos &&
-			colon > dot) {
+			(sep == std::string::npos || dot > sep)) {
 			char* end = nullptr;
 			const double g = std::strtod(spec.c_str() + colon + 1, &end);
 
