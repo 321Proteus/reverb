@@ -2,7 +2,7 @@
 
 /**
  * @file detail.hpp
- * @brief Internal to cxx/rtti/*.cpp; callers include abi.hpp instead.
+ * @brief Internal to the cxx/rtti sources, callers include abi.hpp instead.
  */
 
 #include "abi.hpp"
