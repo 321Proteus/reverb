@@ -233,42 +233,68 @@ static void compress_all() {
 		failed != 0 ? " (see above for the ones that failed)" : "");
 }
 
+/** @brief The compression choice, kept in the IDA registry */
+enum compression_t : int {
+	ASK = -1,  ///< Not answered, or "only this one" last time
+	NEVER = 0, ///< "Don't compress"
+	ALL = 2,   ///< "Compress all": again for tils installed later
+};
+
+constexpr char COMPRESSION_KEY[] = "til_compression";
+
 /**
  * @brief Compresses @p file, which is about to be added, when it is stored raw
- * and the user agrees. The choice is kept in the IDA registry: -1 not asked
- * yet, 0 no, 1 each one when it is used
+ * and the user agrees
  *
- * The first question can also compress all of them at once. It is asked under
- * a key of its own (`til_compression`), so those who answered the older
- * question (`compress_tils`, without that choice) are asked again.
+ * The choices:
+ * - all of them: now, and those installed later when one of them is used.
+ *   Remembered
+ * - only @p file: asked again for the next raw til
+ * - none: remembered
+ *
+ * Cancel answers nothing, and asks again next time. The key is new
+ * (`til_compression`): the older question (`compress_tils`) had no "all".
  */
 static void maybe_compress(const char* file) {
 	if (!is_raw_til(file)) return;
 
-	int choice = reg_read_int("til_compression", -1, "REverb");
-	if (choice < 0) {
-		if (batch) return; // unattended: nobody to ask
-
-		const int b = ask_buttons("Compress all now", "Each when used",
-			"Don't compress", ASKBTN_NO,
-			"REverb's type libraries are stored uncompressed "
-			"(about 2 GB if you extracted all of them).\n\n"
-			"Compress them in place? Their contents do not change, they only "
-			"get about 8 times smaller. All of them at once takes a few "
-			"minutes; one at a time, the first time each is used, takes a "
-			"second or two.\n\n"
-			"The answer is remembered.");
-
-		choice = b == ASKBTN_CANCEL ? 0 : 1;
-		reg_write_int("til_compression", choice, "REverb");
-
-		if (b == ASKBTN_YES) {
-			compress_all();
-			return;
-		}
+	const int saved = reg_read_int(COMPRESSION_KEY, ASK, "REverb");
+	if (saved == NEVER) return;
+	if (saved == ALL) {
+		compress_all(); // a newer archive was extracted
+		return;
 	}
+	if (batch) return; // unattended: nobody to ask
 
-	if (choice != 1) return;
+	// Works if til names have nothing a form would parse (no ~ < > :).
+	qstring form;
+	form.sprnt("STARTITEM 0\n"
+			   "BUTTON YES OK\n"
+			   "BUTTON CANCEL Cancel\n"
+			   "REverb: compress the type libraries\n\n"
+			   "REverb's type libraries are stored uncompressed "
+			   "(about 2 GB if you extracted all of them).\n"
+			   "Compressed in place, their contents do not change, "
+			   "they only get about 8 times smaller.\n\n"
+			   "<#Takes a few minutes. Remembered: libraries "
+			   "installed later are compressed too#Compress ~a~ll "
+			   "of them now:R>\n"
+			   "<#Takes a second or two. Asked again for the next "
+			   "one#Compress only ~t~his one (%s):R>\n"
+			   "<#Remembered#~D~on't compress:R>>\n",
+		qbasename(file));
+
+	ushort sel = 0;
+	if (ask_form(form.c_str(), &sel) != ASKBTN_YES) return;
+
+	switch (sel) {
+	case 0:
+		reg_write_int(COMPRESSION_KEY, ALL, "REverb");
+		compress_all();
+		return;
+	case 2:	 reg_write_int(COMPRESSION_KEY, NEVER, "REverb"); return;
+	default: break;
+	}
 
 	uint64 before = 0, after = 0;
 	if (compress_til(file, &before, &after))

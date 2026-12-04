@@ -48,6 +48,16 @@ int main() {
 	CHECK(!parse_file_name("rv_juce_v8.0.9x_msvc64.til", "juce", "msvc64", &e));
 	CHECK(!parse_file_name("rv_juce_v_msvc64.til", "juce", "msvc64", &e));
 
+	// the names without dots (since 2026-12)
+	CHECK(parse_file_name("rv_juce_v8_0_9_msvc64.til", "juce", "msvc64", &e));
+	CHECK(e.v.major == 8 && e.v.minor == 0 && e.v.patch == 9);
+	CHECK(e.suffix.empty() && e.name == "rv_juce_v8_0_9_msvc64");
+	CHECK(parse_file_name(
+		"rv_juce_v7_0_13-security_msvc64.til", "juce", "msvc64", &e));
+	CHECK(e.suffix == "security" && e.v.patch == 13);
+	CHECK(!parse_file_name("rv_juce_v8_0_msvc64.til", "juce", "msvc64", &e));
+	CHECK(!parse_file_name("rv_juce_v8_0_9x_msvc64.til", "juce", "msvc64", &e));
+
 	// a source without versions
 	CHECK(parse_unversioned_file_name(
 		"rv_formats_msvc64.til", "formats", "msvc64", &e));
@@ -96,6 +106,20 @@ int main() {
 	CHECK(p.entry && p.entry->name == "rv_juce_v7.0.4_msvc64");
 
 	CHECK(pick({}, ver("8.0.9")).entry == nullptr);
+
+	// a newer archive extracted over an older one: the name without dots,
+	// whichever is found first
+	for (const auto& both :
+		{ make({ "rv_juce_v8.0.9_msvc64.til", "rv_juce_v8_0_9_msvc64.til" }),
+			make({ "rv_juce_v8_0_9_msvc64.til",
+				"rv_juce_v8.0.9_msvc64.til" }) }) {
+		p = pick(both, ver("8.0.9"));
+		CHECK(p.entry && p.entry->name == "rv_juce_v8_0_9_msvc64");
+	}
+	const auto mixed = make({ "rv_juce_v7.0.2_msvc64.til",
+		"rv_juce_v7_0_13-security_msvc64.til", "rv_juce_v8.0.9_msvc64.til" });
+	p = pick(mixed, ver("8.0.8"));
+	CHECK(p.entry && p.entry->name == "rv_juce_v7_0_13-security_msvc64");
 
 	if (failures == 0) std::printf("til_pick: all passed\n");
 	return failures == 0 ? 0 : 1;

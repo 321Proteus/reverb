@@ -6,8 +6,8 @@
 #
 # The script flattens the directories run.sh made because
 # IDA does not search til/ recursively, only til/ itself and the
-# processor's subdirectory (til/pc for x86/x64) in IDADIR and every IDAUSR
-
+# processor's subdirectory (til/pc for x86/x64) in IDADIR and every IDAUSR.
+# Dots in the names become underscores (rv_juce_v7_0_5_apple64.til)
 set -euo pipefail
 
 usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
@@ -51,7 +51,12 @@ bad = [f"{e['source']} {e['version']} {e['abi']}: {e['status']}"
 if bad:
     fail.append("entries not ok:\n  " + "\n  ".join(bad))
 
-listed, out = {}, []
+def flat_name(name):
+    """rv_juce_v7.0.5_apple64.til -> rv_juce_v7_0_5_apple64.til"""
+    stem = name[:-len(".til")]
+    return stem.replace(".", "_") + ".til"
+
+listed, out, dests = {}, [], {}
 for e in entries:
     # `file` is relative to the repo or absolute; the til itself is found
     # under --input by its own path below <source>/
@@ -67,11 +72,16 @@ for e in entries:
     if name in listed:
         fail.append(f"{name}: twice in the manifest (flat layout needs unique names)")
         continue
+    flat = flat_name(name)
+    if flat in dests:
+        fail.append(f"{name} and {dests[flat]} are both {flat}")
+        continue
     listed[name] = hits[0]
-    dest = stage / proc / name
+    dests[flat] = name
+    dest = stage / proc / flat
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(hits[0], dest)
-    out.append({**e, "file": f"{proc}/{name}"})
+    out.append({**e, "file": f"{proc}/{flat}"})
 
 unlisted = sorted(str(p.relative_to(src)) for p in src.rglob("*.til")
                   if p.name not in listed)
