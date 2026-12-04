@@ -95,7 +95,7 @@ bool compare(const ev_val_t& a, const ev_val_t& b, rel_t r, int size) {
 		return holds(r, x < y ? -1 : x > y);
 	}
 
-	if (r == EQ) return true;
+	if (r == EQ) return false;
 	if (r == NE) return true;
 	if (a.is_sym() && b.is_num()) return holds(r, 1);
 	if (a.is_num() && b.is_sym()) return holds(r, -1);
