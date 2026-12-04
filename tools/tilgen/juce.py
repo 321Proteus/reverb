@@ -63,6 +63,11 @@ DEFINES = {
 # JUCE's defaults (what they were built and checked with).
 NON_WINDOWS_DEFINES = {"JUCE_WEB_BROWSER": "0", "JUCE_USE_CURL": "0"}
 
+# 32-bit macOS (i386) makes JUCE include the legacy Carbon headers, whose
+# QuickDraw `Point` clashes with juce::Point (6.0.0, 6.0.1: no
+# JucePluginFactory). Carbon does not touch the wrapper layouts.
+APPLE_DEFINES = {"JUCE_SUPPORT_CARBON": "0"}
+
 
 def workarounds(fmt, v):
     """Per-version extra defines of a wrapper TU. The 5.4.0-6.0.x VST3
@@ -145,7 +150,9 @@ class Juce:
         self.only = tuple(only)
         self.repo = Path(sdks) / "JUCE"
         self.vst3_sdk = Path(sdks) / "vst3sdk"
-        self.vst2_sdk = Path(sdks) / "VST_SDK_2.4"
+        self.vst2_sdk = next((Path(sdks) / n for n in ("VST_SDK_2.4", "vstsdk2.4")
+                              if (Path(sdks) / n).exists()),
+                             Path(sdks) / "VST_SDK_2.4")
         self.xwin = xwin
 
     def versions(self):
@@ -194,6 +201,8 @@ class Juce:
             d = {**DEFINES, **workarounds(fmt, v)}
             if not ABIS[abi].windows:
                 d.update(NON_WINDOWS_DEFINES)
+            if ABIS[abi].apple:
+                d.update(APPLE_DEFINES)
             text = "".join(f"#define {k} {val}\n" for k, val in d.items())
             if fmt == "vst2":
                 # The wrapper includes Steinberg's aeffect.h inside

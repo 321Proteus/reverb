@@ -1,5 +1,6 @@
 #include "hierarchy.hpp"
 #include "core/log.hpp"
+#include "ui/widgets/progress.hpp"
 #include <set>
 
 namespace rv::rtti {
@@ -10,7 +11,10 @@ void class_hierarchy::build() {
 	by_name_.clear();
 	by_vtable_.clear();
 
-	for (ea_t ti : collect_typeinfos(refs_)) {
+	const std::vector<ea_t> tis = collect_typeinfos(refs_);
+	ui::progress_t p("Reading the RTTI classes", tis.size());
+	for (ea_t ti : tis) {
+		if (!p.step()) break;
 		class_node n;
 		if (!parse_typeinfo(refs_, ti, &n.info)) continue;
 		n.vtables = vtables_of(refs_, ti);

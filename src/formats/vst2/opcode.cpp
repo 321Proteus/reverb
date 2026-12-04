@@ -1,5 +1,9 @@
+/**
+ * @file opcode.cpp
+ * @brief VST2 dispatcher opcode analysis.
+ */
 #include "opcode.hpp"
-#include "ui/report.hpp"
+#include "ui/views/report.hpp"
 #include "core/log.hpp"
 #include "db/segments.hpp"
 #include "decomp/ctree.hpp"
@@ -20,28 +24,43 @@ namespace rv::vst2 {
 
 namespace {
 
-// Buffer size of a string opcode, 0 for others
+/**
+ * @brief Buffer size of the string opcode @p op, 0 for others
+ */
 size_t max_str_len(uint32 op) {
 	for (const str_op_t& s : STRING_OPS)
 		if (s.op == op) return s.max_len;
 	return 0;
 }
 
+/**
+ * @brief Whether @p op is an opcode whose handler returns a constant worth
+ * recording
+ */
 bool is_const_op(uint32 op) {
 	return std::find(std::begin(CONST_OPS), std::end(CONST_OPS), op) !=
 		   std::end(CONST_OPS);
 }
 
+/**
+ * @brief Whether @p v is non-empty and every element is equal
+ */
 bool single_value(const std::vector<uint64>& v) {
 	return !v.empty() &&
 		   std::all_of(v.begin(), v.end(), [&](uint64 r) { return r == v[0]; });
 }
 
-// Source paths from asserts and logging are never names
+/**
+ * @brief Whether @p s is free of path separators: source paths from asserts and
+ * logging are never names
+ */
 bool is_sourcepath(const qstring& s) {
 	return s.find('/') == qstring::npos && s.find('\\') == qstring::npos;
 }
 
+/**
+ * @brief Collects the strings and constants a case body produces for one opcode
+ */
 struct harvest_t {
 	bool want_str;
 	bool want_const;
@@ -68,12 +87,49 @@ struct harvest_t {
 		literal_collector_t lc;
 		lc.apply_to(root, nullptr);
 
+		/*
+			The tracker saw the whole function, and GCC's speculative
+			devirtualization reuses one method local across cases:
+				v19 = *(*a1 + 744); if (v19 != Base::getEffectName) ...
+			Re-reading this body's assignments gives each case its own. The
+			methods loaded here count as called even when the call is behind
+			a goto shared by several cases.
+		*/
+		obj_tracker_t local = obj;
+		std::vector<ea_t> loaded;
+		struct method_loads_t : public ctree_visitor_t {
+			obj_tracker_t& o;
+			std::vector<ea_t>& out;
+
+			method_loads_t(obj_tracker_t& t, std::vector<ea_t>& v)
+				: ctree_visitor_t(CV_FAST), o(t), out(v) {}
+
+			int idaapi visit_expr(cexpr_t* e) override {
+				if (e->op != cot_asg) return 0;
+
+				o.absorb(e);
+				cexpr_t* l = strip_casts(e->x);
+
+				if (l->op == cot_var && o.fnvars.count(l->v.idx) != 0) {
+					const ea_t t = o.vcall_target(l);
+
+					if (t != BADADDR &&
+						std::find(out.begin(), out.end(), t) == out.end())
+						out.push_back(t);
+				}
+
+				return 0;
+			}
+		} ml(local, loaded);
+
+		ml.apply_to(root, nullptr);
+
 		for (const qstring& s : lc.strs)
 			add_str(s);
 
 		if (want_const && rets.empty()) {
 			if (!lc.rets.empty()) rets = lc.rets;
-			else if (lc.calls.empty())
+			else if (lc.calls.empty() && loaded.empty())
 				rets = lc.asgs; // result = 2400; break;
 		}
 
@@ -97,7 +153,7 @@ struct harvest_t {
 			if (fn->op == cot_obj && is_code_addr(fn->obj_ea))
 				t = resolve_thunk(fn->obj_ea);
 			else
-				t = obj.vcall_target(fn);
+				t = local.vcall_target(fn);
 			if (t == BADADDR) continue;
 
 			const int ppos = arg_pos(call, ptrs);
@@ -120,9 +176,30 @@ struct harvest_t {
 
 			gather(&sub->body, &*sub, sobj, sptrs, depth + 1);
 		}
+
+		// Methods only loaded here, called behind a goto
+		for (const ea_t t : loaded) {
+			if (!need_more()) return;
+			if (!seen.insert(t).second) continue;
+
+			cfuncptr_t sub = decompile_at(t);
+			if (sub == nullptr || sub->argidx.empty()) continue;
+
+			obj_tracker_t sobj;
+			sobj.objvars.insert(sub->argidx[0]);
+			sobj.vtable = obj.vtable;
+			gather(&sub->body, &*sub, sobj, {}, depth + 1);
+		}
 	}
 };
 
+/**
+ * @brief Records what the case @p c does: strings of name opcodes, constants of
+ * version and category opcodes, `effCanDo` strings
+ *
+ * @param c   Dispatcher case
+ * @param out Receives the findings
+ */
 void harvest(const dispatch_case_t& c, dispatcher_info_t& out) {
 	const uint32 op = uint32(c.sel);
 	if (!out.handled.insert(op).second) return; // outer level already has it
@@ -153,7 +230,10 @@ void harvest(const dispatch_case_t& c, dispatcher_info_t& out) {
 
 // ------------------------------------------------------- vtable from entry
 
-// Direct calls that pass the audioMaster var (or a copy of it)
+/**
+ * @brief Finds the direct calls that pass the `audioMaster` var (or a copy of
+ * it)
+ */
 struct am_call_finder_t : public ctree_visitor_t {
 	std::set<int> am;
 	struct call_t {
@@ -182,8 +262,17 @@ struct am_call_finder_t : public ctree_visitor_t {
 	}
 };
 
-// VSTPluginMain -> [createEffectInstance] -> Plugin::Plugin(this, audioMaster)
-// The first callee taking audioMaster next to an object is the constructor.
+/**
+ * @brief Finds the plugin object vtable below @p fn_ea
+ *
+ * `VSTPluginMain` -> [`createEffectInstance`] -> `Plugin::Plugin(this,
+ * audioMaster)`. The first callee taking `audioMaster` next to an object is the
+ * constructor.
+ *
+ * @param fn_ea  Function to search
+ * @param am_pos Argument position of `audioMaster` in @p fn_ea
+ * @param depth  Current call depth, limited by `MAX_ENTRY_DEPTH`
+ */
 ea_t find_vtable_from(ea_t fn_ea, int am_pos, int depth) {
 	if (depth > MAX_ENTRY_DEPTH) return BADADDR;
 
@@ -234,12 +323,30 @@ ea_t find_plugin_vtable(ea_t entry_ea) {
 	return find_vtable_from(entry_ea, 0, 0);
 }
 
+/**
+ * @brief The VST2 SDK class the class of @p vtable derives from, by its RTTI
+ * bases: `AudioEffectX` (2.x), else `AudioEffect` (1.0), or empty
+ */
+static qstring sdk_base(ea_t vtable) {
+	rtti::class_info ci;
+	if (vtable == BADADDR || !rtti::parse_rtti(vtable, &ci)) return {};
+
+	bool effect = false;
+	for (const rtti::base_info& b : ci.bases) {
+		const qstring n = rtti::short_name(b.name);
+		if (n == "AudioEffectX") return n;
+		effect |= n == "AudioEffect";
+	}
+	return effect ? qstring("AudioEffect") : qstring();
+}
+
 bool analyze_dispatcher(
 	ea_t dispatcher_ea, ea_t vtable, int64 object_off, dispatcher_info_t& out) {
 	out = {};
 	out.dispatcher = dispatcher_ea;
 	out.vtable = vtable;
 	if (vtable != BADADDR) out.class_name = rtti::class_name(vtable);
+	out.sdk_base = sdk_base(vtable);
 
 	/*
 	dispatcher(effect, opcode, index, value, ptr, opt), object = effect->object
@@ -260,13 +367,17 @@ bool analyze_dispatcher(
 	return !out.handled.empty();
 }
 
+/**
+ * @brief Adds the findings of @p infos to the report
+ */
 static void prepare_report(const std::vector<dispatcher_info_t>& infos) {
 	const dispatcher_info_t& first = infos.front();
 
 	report::heading("VST2 dispatcher", first.dispatcher);
-	report::addr_row("dispatcher", first.dispatcher);
+	report::slot_row("dispatcher", first.dispatcher, "vst2_dispatcher");
 	if (first.switch_func != BADADDR && first.switch_func != first.dispatcher)
-		report::addr_row("opcode switch", first.switch_func);
+		report::slot_row(
+			"opcode switch", first.switch_func, "vst2_dispatcher_impl");
 
 	for (const dispatcher_info_t& info : infos) {
 		if (info.vtable != BADADDR) {
@@ -275,6 +386,8 @@ static void prepare_report(const std::vector<dispatcher_info_t>& infos) {
 				info.class_name.empty() ? "?" : info.class_name.c_str(),
 				info.vtable);
 			report::row("plugin object", o, info.vtable);
+			if (!info.sdk_base.empty())
+				report::row("SDK class", info.sdk_base + " (VST2 SDK)");
 		}
 
 		for (const auto& [op, s] : info.strings)

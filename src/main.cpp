@@ -1,3 +1,6 @@
+#include "cxx/rtti/hierarchy.hpp"
+#include "ui/widgets/progress.hpp"
+#include "ui/views/signal_view.hpp"
 #include "core/log.hpp"
 #include "db/type_name.hpp"
 #include "formats/format.hpp"
@@ -16,15 +19,24 @@
 #include "detect.hpp"
 #include "state.hpp"
 #include "cxx/vtable/reconstruct.hpp"
-#include "formats/types_embed.hpp"
 #include "frameworks/framework.hpp"
 #include "db/til/til.hpp"
 #include "frameworks/til.hpp"
 #include "formats/vst2/vst2.hpp"
-#include "ui/panel.hpp"
-#include "ui/report.hpp"
+#include "ui/views/panel.hpp"
+#include "ui/views/report.hpp"
 #include "db/report.hpp"
+#include "debugger/breakpoint.hpp"
+#include "debugger/launch.hpp"
+#include "patterns/taint/taint.hpp"
 
+/**
+ * @brief Find and load the TIL library containing the plugin format types
+ *
+ * @param import whether or not to load the types into IDA local types
+ * @sa rv::til::Request
+ * @return true if the TIL load succeeded
+ */
 static bool format_til(bool import) {
 
 	rv::til::Request req{ "Format", "formats" };
@@ -36,23 +48,11 @@ static bool format_til(bool import) {
 static void load_types(rv::Interface iface, bool from_til) {
 	if (rv::get_loaded_types().has(iface)) return;
 
+	// The types come only from the type libraries (see rv::til::load)
 	if (!from_til) {
-		const char* decl_src = rv::get_types_decl(iface);
-
-		if (decl_src == nullptr) {
-			rv_log("No type declarations compiled in for %s",
-				rv::get_interface_name(iface));
-			return;
-		}
-
-		const uint32 first = get_ordinal_limit();
-
-		parse_decls(nullptr, rv::prepare_types_decl(decl_src).c_str(), msg, 0);
-
-		rv::reset_type_cache();
-
-		rv::til::group_local_types(
-			first, get_ordinal_limit(), rv::get_interface_name(iface));
+		rv_log("No type libraries for %s, no types loaded",
+			rv::get_interface_name(iface));
+		return;
 	}
 
 	rv::mark_types_loaded(iface);
@@ -85,8 +85,11 @@ static void report_overview(rv::InterfaceSet is) {
 	rv::report::row("framework", f);
 }
 
-// Scan pending: on the first auto_empty_finally for a new database, or the
-// first auto_empty for a reopened one (it has no final pass left to run)
+/**
+ * @brief Scan pending: on the first auto_empty_finally for a new database, or
+ * the first auto_empty for a reopened one (it has no final pass left to run)
+ *
+ */
 enum class pending_t { NONE, FINAL, EMPTY };
 static pending_t g_pending = pending_t::NONE;
 
@@ -97,24 +100,44 @@ static void run_scan(rv::InterfaceSet is) {
 	if (is.empty()) return;
 
 	rv::report::clear();
+	rv::debug::clear_roles(); // noted again as the formats label
 	report_overview(is);
 
-	is.for_each([](const rv::Interface iface) {
-		const rv::FormatModule* mod = rv::get_format_module(iface);
-		if (!mod) return;
+	// the wait box for the whole analysis; the stages below name themselves
+	rv::ui::progress_t run("Analyzing the plugin");
+	auto stopped = [] { return rv::ui::progress_t::cancelled(); };
 
-		if (mod->scan != nullptr) mod->scan();
-		if (mod->label != nullptr) mod->label();
-	});
+	{
+		rv::ui::progress_t p("Reading the plugin formats");
+		is.for_each([&](const rv::Interface iface) {
+			const rv::FormatModule* mod = rv::get_format_module(iface);
+			if (!mod || stopped()) return;
 
-	rv::vtbl::reconstruct();
+			if (mod->scan != nullptr) mod->scan();
+			if (mod->label != nullptr) mod->label();
+		});
+	}
+
+	rv::rtti::class_hierarchy classes;
+	rv::vtbl::ctor_index_t ctors;
+	rv::vtbl::object_index_t objects;
+	if (!stopped()) classes.build();
+	if (!stopped()) rv::vtbl::reconstruct(classes, &ctors, &objects);
+	if (!stopped() && is.has(rv::Interface::VST2))
+		rv::vst2::type_object(classes, objects);
+	if (!stopped())
+		rv::debug::add_breakpoints(is, rv::get_detected_framework().fw);
+	if (!stopped()) rv::taint::run(is, classes, ctors, objects);
+	if (stopped()) rv_log("Analysis cancelled, the remaining stages skipped");
+
 	rv::store_report(rv::report::entries());
 	rv::panel::show_later();
+	rv::signal_view::show_later(); // a tab of the report, opened first
 }
 
-// Classify the format(s) and framework + load types
+/** @brief Classify the format(s) and framework + load types */
 static rv::InterfaceSet detect() {
-	std::vector<qstring> exports;
+	std::vector<std::string> exports;
 	int n = get_entry_qty();
 
 	for (int i = 0; i < n; i++) {
@@ -122,7 +145,7 @@ static rv::InterfaceSet detect() {
 		qstring name;
 
 		get_entry_name(&name, ord);
-		exports.push_back(name);
+		exports.push_back(name.c_str());
 	}
 
 	rv::InterfaceSet formats = classify_from_exports(exports);
@@ -134,16 +157,14 @@ static rv::InterfaceSet detect() {
 		if (rv::vst2::check_vst2_ep(main_ea)) formats.add(rv::Interface::VST2);
 	}
 
-	if (formats.empty()) {
-		rv::set_detected_interfaces(formats);
-		rv::set_detected_framework({});
-	} else {
+	bool from_til = false;
+	if (!formats.empty()) from_til = format_til(true);
+	apply_interfaces(formats, from_til);
 
-		bool from_til = format_til(true);
-		apply_interfaces(formats, from_til);
-		rv::set_detected_framework(rv::scan_framework());
-		rv::apply_framework_types(formats, rv::get_detected_framework());
-	}
+	rv::set_detected_framework(rv::scan_framework());
+	rv::apply_framework_types(formats, rv::get_detected_framework());
+
+	if (!formats.empty()) rv::debug::configure_minihost(formats);
 
 	return formats;
 }
@@ -155,7 +176,21 @@ static ssize_t idaapi ui_event_cb(
 		g_pending = pending_t::NONE;
 		rv::reset_type_cache();
 		rv::panel::close();
+		rv::signal_view::close();
 		rv::report::clear();
+		return 0;
+	}
+
+	if (notification_code == ui_finish_populating_widget_popup) {
+		TWidget* w = va_arg(va, TWidget*);
+		rv::signal_view::on_popup(w, va_arg(va, TPopupMenu*));
+		return 0;
+	}
+
+	if (notification_code == ui_widget_visible) {
+		TWidget* w = va_arg(va, TWidget*); // names may have changed
+		rv::panel::on_visible(w);
+		rv::signal_view::on_visible(w);
 		return 0;
 	}
 
@@ -175,6 +210,8 @@ static ssize_t idaapi ui_event_cb(
 		if (!is_new && rv::load_report(stored)) {
 			rv::report::assign(std::move(stored));
 			rv_log("Loaded the plugin info saved in the database");
+			if (rv::signal_view::load())
+				rv_log("Loaded the signal propagation saved in the database");
 
 		} else if (auto_is_ok()) {
 			rv_log("Analysis already performed, scanning now");
@@ -194,6 +231,13 @@ static ssize_t idaapi ui_event_cb(
 static ssize_t idaapi idb_event_cb(
 	void* user_data, int notification_code, va_list va) {
 
+	if (notification_code == idb_event::renamed) {
+		const ea_t ea = va_arg(va, ea_t);
+		if (rv::report::has_addr(ea)) rv::panel::refresh_later();
+		rv::signal_view::on_renamed(ea);
+		return 0;
+	}
+
 	const bool ready = (notification_code == idb_event::auto_empty_finally &&
 						   g_pending != pending_t::NONE) ||
 					   (notification_code == idb_event::auto_empty &&
@@ -206,6 +250,20 @@ static ssize_t idaapi idb_event_cb(
 	return 0;
 }
 
+/**
+ * @brief Undoing or redoing a rename does not raise the `renamed` event, only
+ * the processor event that ends the undo
+ */
+static ssize_t idaapi idp_event_cb(
+	void* user_data, int notification_code, va_list va) {
+
+	if (notification_code == processor_t::ev_ending_undo) {
+		rv::panel::refresh_later();
+		rv::signal_view::refresh_later();
+	}
+	return 0;
+}
+
 static plugmod_t* idaapi init(void) {
 	if (!init_hexrays_plugin()) {
 		rv_log("Failed to initialize Hex-Rays plugin, skipping");
@@ -214,7 +272,10 @@ static plugmod_t* idaapi init(void) {
 
 	hook_to_notification_point(HT_UI, ui_event_cb, nullptr);
 	hook_to_notification_point(HT_IDB, idb_event_cb);
+	hook_to_notification_point(HT_IDP, idp_event_cb);
 	rv::panel::init();
+	rv::signal_view::init(rv::panel::icon());
+	rv::debug::init();
 
 	rv_log("plugin initialized");
 
@@ -222,9 +283,12 @@ static plugmod_t* idaapi init(void) {
 }
 
 static void idaapi term(void) {
+	rv::debug::term();
+	rv::signal_view::term();
 	rv::panel::term();
 	unhook_from_notification_point(HT_UI, ui_event_cb);
 	unhook_from_notification_point(HT_IDB, idb_event_cb);
+	unhook_from_notification_point(HT_IDP, idp_event_cb);
 	term_hexrays_plugin();
 }
 
@@ -250,4 +314,4 @@ static bool idaapi run(size_t) {
 }
 
 plugin_t PLUGIN = { IDP_INTERFACE_VERSION, 0, init, term, run,
-	"REverb - the virtual instrument RE toolkit", "", "reverb", "" };
+	"REverb - the virtual instrument RE toolkit", "", "REverb", "" };

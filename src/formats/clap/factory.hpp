@@ -5,14 +5,23 @@
 #include <pro.h>
 #include "exts.hpp"
 
+/**
+ * @file factory.hpp
+ * @brief Finding the factories returned by `clap_entry.get_factory`.
+ * @internal Not part of the public API; used within the format module only.
+ */
 namespace rv::clap {
+/** @cond INTERNAL */
 
+/** @brief A factory found in the binary */
 struct factory_hit_t {
 	ea_t ea = BADADDR;
-	const id_type_t* kind = nullptr;
-	bool assumed = false;
+	const id_type_t* kind = nullptr; /**< Which factory it is */
+	bool assumed =
+		false; /**< True if the kind is guessed, not seen in a compared id */
 };
 
 std::vector<factory_hit_t> find_factories(ea_t gf_ea);
+/** @endcond */
 
 } // namespace rv::clap

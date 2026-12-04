@@ -1,8 +1,15 @@
+/**
+ * @file fn_table.cpp
+ * @brief Naming and typing function tables and their callbacks (CLAP, LV2).
+ */
+
 #include "fn_table.hpp"
 #include "core/log.hpp"
+#include "db/names.hpp"
 #include "db/read.hpp"
 #include "db/segments.hpp"
 #include "db/types.hpp"
+#include "debugger/breakpoint.hpp"
 #include "decomp/analysis.hpp"
 #include "decomp/stores.hpp"
 #include <bytes.hpp>
@@ -32,8 +39,11 @@ fn_ref_t classify_fn(ea_t fn, ea_t owner, size_t owner_size) {
 	return r;
 }
 
-// A callback that only calls another function: name the callee name_impl
-static void label_impl(ea_t fn, const qstring& name) {
+/**
+ * @brief Names the callee of a callback that only forwards `name_impl`, its
+ * role `role_impl`
+ */
+static void label_impl(ea_t fn, const qstring& name, const qstring& role) {
 	bool indirect = false;
 	const ea_t impl = rv::direct_tail_callee(fn, &indirect);
 	if (impl == BADADDR || impl == fn) {
@@ -44,7 +54,10 @@ static void label_impl(ea_t fn, const qstring& name) {
 
 	func_t* pfn = get_func(fn);
 	const fn_ref_t r = classify_fn(impl, pfn->start_ea, pfn->size());
-	if (r.shared || r.keep_name) return;
+	if (r.shared) return;
+
+	debug::note_role(impl, (role + "_impl").c_str());
+	if (r.keep_name) return;
 
 	set_name(impl, (name + "_impl").c_str(), SN_NOWARN | SN_FORCE);
 	mark_cfunc_dirty(impl);
@@ -65,6 +78,9 @@ void label_fn(ea_t fn, const udm_t& m, const char* prefix, ea_t owner,
 		return;
 	}
 
+	const qstring role = name;
+	debug::note_role(fn, role.c_str());
+
 	// One function behind several members (a shared no-op): keep the first
 	// name, comment the other roles
 	qstring cur;
@@ -81,12 +97,13 @@ void label_fn(ea_t fn, const udm_t& m, const char* prefix, ea_t owner,
 	}
 
 	apply_tinfo(fn, m.type.get_pointed_object(), TINFO_DEFINITE);
-	if (!r.keep_name && !set_name(fn, name.c_str(), SN_NOWARN | SN_FORCE)) {
+	if (r.keep_name) note_kept_role(fn, name.c_str());
+	else if (!set_name(fn, name.c_str(), SN_NOWARN | SN_FORCE)) {
 		name.replace("::", "__");
 		set_name(fn, name.c_str(), SN_NOWARN | SN_FORCE);
 	}
 	get_ea_name(&name, fn); // the kept one, if any
-	label_impl(fn, name);
+	label_impl(fn, name, role);
 
 	mark_cfunc_dirty(fn);
 }

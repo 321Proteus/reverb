@@ -14,7 +14,11 @@ static constexpr fw_signal_t signals[] = {
 };
 // clang-format on
 
-// SystemStats::getJUCEVersion() embeds "JUCE v<major>.<minor>.<build>"
+/**
+ * @brief Reads the version from `SystemStats::getJUCEVersion()`, which embeds
+ * `"JUCE v<major>.<minor>.<build>"` (`juce_version_<major>_<minor>_<build>` in
+ * JUCE 6 and later)
+ */
 static qstring detect_version() {
 	ea_t ea = find_fw_string("JUCE v");
 
@@ -37,7 +41,20 @@ static qstring detect_version() {
 	return s;
 }
 
+// The AudioProcessor virtuals the plugin's own processor overrides
+static const bpt_spec_t breakpoints[] = {
+	{ "createPluginFilter", true },
+	{ "*::prepareToPlay", true },
+	{ "*::releaseResources", true },
+	{ "*::createEditor", true },
+	{ "*::processBlock", false },
+	{ "*::processBlockBypassed", false },
+	{ "*::setStateInformation", false },
+	{ "*::getStateInformation", false },
+	{ nullptr, false },
+};
+
 extern const FrameworkModule module = { nullptr, signals, std::size(signals),
-	&detect_version, nullptr, "juce" };
+	&detect_version, nullptr, "juce", breakpoints };
 
 } // namespace rv::juce

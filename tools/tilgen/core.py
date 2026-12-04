@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,18 +28,33 @@ OUT_ROOT = REPO / "build" / "tils"
 class Abi:
     triple: str
     title: str
-    # Placeholders of the hand-written format headers (see
-    # prepare_types_decl in src/formats/types_embed.hpp)
+    # Placeholders of the hand-written VST2 header (vst2_types.h)
     subst: tuple
     bits: int = 64               # the database must be this wide (see Session)
     dummy_cc: tuple = ()         # compilers that can make a database for it
     compiler: str = "msvc"       # IDA compiler profile: "msvc" or "gnu"
     cxx_prelude: str = ""        # prepended to every C++ probe
+    cflags: tuple = ()           # host compiler flags: the dummy, host_includes
+    apple: bool = False          # Mach-O + libc++ (headers: the macOS SDK)
 
     @property
     def windows(self):
         return self.compiler == "msvc"
 
+    @property
+    def libstdcxx(self):
+        """libstdc++ (host GCC headers, check_gcc) rather than the Windows
+        or Apple ones"""
+        return self.compiler == "gnu" and not self.apple
+
+
+# <string> declares the std::pmr aliases with polymorphic_allocator
+# incomplete; IDA turns every alias into a type, which fails without this
+# (dozens of errors)
+_GNU_PRELUDE = "#include <memory_resource>\n"
+_ITANIUM_SUBST = (("__RV_API", ""), ("__RV_THISCALL", ""),
+                  ("__RV_ITANIUM_ONLY", ""), ("__RV_MAC_ONLY", "//"))
+_HOST_CC = ("cc", "gcc", "clang")
 
 # Adding an ABI is a row (the database must match its width: see Session).
 ABIS = {
@@ -53,14 +69,38 @@ ABIS = {
     # libstdc++ headers come from the host toolchain (host_includes); IDA's
     # clang also adds the newest GCC it finds itself, so that must be the same
     # one (check_gcc; tools/tilgen/run.sh pins it)
-    "itanium64": Abi("x86_64-linux-gnu", "Itanium x64 (Linux)",
-                     (("__RV_API", ""), ("__RV_THISCALL", ""),
-                      ("__RV_ITANIUM_ONLY", ""), ("__RV_MAC_ONLY", "//")),
-                     dummy_cc=("cc", "gcc", "clang"), compiler="gnu",
-                     # <string> declares the std::pmr aliases with
-                     # polymorphic_allocator incomplete; IDA turns every alias
-                     # into a type, which fails without this (dozens of errors)
-                     cxx_prelude="#include <memory_resource>\n"),
+    "itanium64": Abi("x86_64-linux-gnu", "Itanium x64 (Linux)", _ITANIUM_SUBST,
+                     dummy_cc=_HOST_CC, compiler="gnu",
+                     cxx_prelude=_GNU_PRELUDE),
+    # i386 has no thiscall/stdcall in the Itanium ABI: both stay empty. Needs
+    # the 32-bit multilib libstdc++ (g++-multilib)
+    "itanium32": Abi("i686-linux-gnu", "Itanium x86 (Linux)", _ITANIUM_SUBST,
+                     bits=32, dummy_cc=_HOST_CC, compiler="gnu",
+                     cxx_prelude=_GNU_PRELUDE, cflags=("-m32",)),
+    # Apple triples carry a deployment target: without one clang defaults per
+    # arch (i386 10.4, x86_64 ~10.6), which JUCE's juce_TargetPlatform.h
+    # rejects ("building for OS X 10.x is not supported")
+    # Mach-O x86_64, built on a Mac (the dummy needs Apple's clang); libc++
+    # and the C headers come from the macOS SDK (apple_includes)
+    "apple64": Abi("x86_64-apple-macosx10.15", "Apple x64 (macOS)",
+                   (("__RV_API", ""), ("__RV_THISCALL", ""),
+                    ("__RV_ITANIUM_ONLY", ""), ("__RV_MAC_ONLY", "")),
+                   dummy_cc=("/usr/bin/clang",), compiler="gnu", apple=True,
+                   cflags=("-arch", "x86_64")),
+    # The SDK has no i386 libSystem: ld cannot link a dummy, so it is an
+    # object file (-c), which IDA also opens as Mach-O
+    "apple32": Abi("i386-apple-macosx10.13", "Apple x86 (macOS)",
+                   (("__RV_API", ""), ("__RV_THISCALL", ""),
+                    ("__RV_ITANIUM_ONLY", ""), ("__RV_MAC_ONLY", "")),
+                   bits=32, dummy_cc=("/usr/bin/clang",), compiler="gnu",
+                   apple=True, cflags=("-arch", "i386", "-c")),
+    # Apple silicon: needs an ARM Mach-O database (IDA's `arm` processor) and
+    # lands in til/arm. Same Itanium-style C++ ABI as x64.
+    "applearm64": Abi("arm64-apple-macosx11.0", "Apple arm64 (macOS)",
+                      (("__RV_API", ""), ("__RV_THISCALL", ""),
+                       ("__RV_ITANIUM_ONLY", ""), ("__RV_MAC_ONLY", "")),
+                      dummy_cc=("/usr/bin/clang",), compiler="gnu",
+                      apple=True, cflags=("-arch", "arm64")),
 }
 
 
@@ -80,17 +120,16 @@ def ensure_db(abi, root=OUT_ROOT.parent):
     d.mkdir(parents=True, exist_ok=True)
     src = d / "dummy.c"
     src.write_text("int main(void) { return 0; }\n")
-    subprocess.run([cc, "-o", str(exe), str(src)], check=True)
+    subprocess.run([cc, *ABIS[abi].cflags, "-o", str(exe), str(src)],
+                   check=True)
     return exe
 
 
 def substitute(text, abi):
-    """The placeholder substitutions of prepare_types_decl for `abi`, except
-    that a disabling placeholder ("//") removes its whole declaration up to
-    the ';' instead of the rest of the line: a declaration clang-format
-    wrapped onto a second line would otherwise leave that line behind (the
-    runtime's prepare_types_decl has this problem; see the report).
-    This is what prepare_types_decl's gate_decls does at runtime."""
+    """The placeholders of the hand-written VST2 header (vst2_types.h) for
+    `abi`. A disabling placeholder ("//") removes its whole declaration up to
+    the ';', not the rest of the line: a declaration clang-format wrapped onto
+    a second line would otherwise leave that line behind."""
     for k, v in ABIS[abi].subst:
         if v == "//":
             text = re.sub(re.escape(k) + r"[^;]*;", "", text)
@@ -124,9 +163,36 @@ UNDEF_IDA_KEYWORDS = (
     "__usercall", "__userpurge")
 
 
-def host_includes(cxx):
-    """The include dirs of the C++ compiler `cxx`, as it reports them."""
-    r = subprocess.run([cxx, "-E", "-x", "c++", "-v", "-"], input="",
+def apple_includes(sdk):
+    """libc++, Apple clang's builtin headers (stdbool.h, stddef.h, ...: not in
+    the SDK), then the C headers of a macOS SDK (xcrun --show-sdk-path)."""
+    sdk = Path(sdk)
+    if not (sdk / "usr/include/c++/v1").is_dir():
+        raise SystemExit(f"{sdk} is not a macOS SDK (no usr/include/c++/v1): "
+                         "pass --macsdk")
+    return [str(sdk / "usr/include/c++/v1"), clang_builtin_includes(),
+            str(sdk / "usr/include")]
+
+
+def clang_builtin_includes():
+    """Apple clang's on a Mac; elsewhere (the Docker image) the newest
+    /usr/lib/llvm-*/lib/clang/*/include (libclang-common-*-dev)."""
+    if shutil.which("/usr/bin/clang") and sys.platform == "darwin":
+        r = subprocess.run(["/usr/bin/clang", "-print-resource-dir"],
+                           capture_output=True, text=True, check=True)
+        return str(Path(r.stdout.strip()) / "include")
+    found = sorted(Path("/usr/lib").glob("llvm-*/lib/clang/*/include"))
+    if not found:
+        raise SystemExit("no clang builtin headers (stdbool.h, ...): "
+                         "install libclang-common-*-dev")
+    return str(found[-1])
+
+
+def host_includes(cxx, abi):
+    """The include dirs of the C++ compiler `cxx` for `abi` (-m32 gives the
+    multilib ones), as it reports them."""
+    r = subprocess.run([cxx, *ABIS[abi].cflags, "-E", "-x", "c++", "-v", "-"],
+                       input="",
                        capture_output=True, text=True, check=True)
     dirs, on = [], False
     for line in r.stderr.splitlines():
@@ -251,6 +317,9 @@ def parser_args(abi, lang, includes, defines=()):
     undef = UNDEF if ABIS[abi].windows else UNDEF + UNDEF_IDA_KEYWORDS
     args += [f"-U{u}" for u in undef]
     args += [f"-I{i}" for i in includes]
+    if ABIS[abi].apple:     # <CoreFoundation/CoreFoundation.h>: SDK frameworks
+        args += [f"-F{Path(i).parents[1]}/System/Library/Frameworks"
+                 for i in includes if i.endswith("/usr/include")]
     return " ".join(args)
 
 
@@ -327,15 +396,27 @@ class Session:
         import ida_ida
         if ABIS[abi].windows:
             cc, path, macros = self.ti.COMP_MS, MSVC_HEADER_PATH, MSVC_MACROS
+        elif ABIS[abi].apple:
+            # GNU_MACROS says __ELF__; clang's -target defines the Apple ones
+            cc, path, macros = self.ti.COMP_GNU, None, None
         else:
             cc, path, macros = self.ti.COMP_GNU, GNU_HEADER_PATH, GNU_MACROS
         ida_ida.inf_set_cc_id(cc)
         if ida_ida.inf_get_cc_id() != cc:
             raise SystemExit(f"cannot select the {ABIS[abi].compiler} "
                              "compiler")
-        if self.ti.get_c_macros() != macros:
+        if macros is not None and self.ti.get_c_macros() != macros:
             self.ti.set_c_header_path(path)
             self.ti.set_c_macros(macros)
+
+        # Pointers are laid out with the memory model's pointer size, which
+        # IDA's loader sets: for an i386 Mach-O object (the apple32 dummy) it
+        # leaves 64-bit pointers in a 32-bit database, and every pointer of
+        # the til came out 8 bytes
+        want = self.ti.CM_N64 if ABIS[abi].bits == 64 else self.ti.CM_N32_F48
+        cm = ida_ida.inf_get_cc_cm()
+        if cm & self.ti.CM_MASK != want:
+            ida_ida.inf_set_cc_cm((cm & ~self.ti.CM_MASK) | want)
 
     def require_bits(self, abi):
         """-target only changes the builtin typedefs: IDA lays classes out

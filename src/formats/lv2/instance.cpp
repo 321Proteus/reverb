@@ -6,7 +6,7 @@
 #include "decomp/analysis.hpp"
 #include "decomp/returns.hpp"
 #include "decomp/stores.hpp"
-#include "ui/report.hpp"
+#include "ui/views/report.hpp"
 #include <demangle.hpp>
 #include <name.hpp>
 #include <map>
@@ -18,9 +18,10 @@ static constexpr asize_t MAX_ALLOC_WRAPPER = 0x100; // bytes of code
 // libstdc++: malloc, get_new_handler, the handler, bad_alloc allocate + throw
 static constexpr int MAX_ALLOC_WRAPPER_CALLS = 6;
 
-// Calls followed from instantiate for stores into the instance: the
-// constructor, and the constructors of its members
-static constexpr int MAX_CTOR_DEPTH = 3;
+// Levels of calls followed below instantiate's direct callees for stores
+// into the instance (store_collector_t::inline_depth): the constructor
+// calls its members' constructors, which may call their bases'
+static constexpr int MAX_CTOR_DEPTH = 2;
 
 static bool named_any(ea_t ea, std::initializer_list<const char*> names) {
 	qstring raw, dem;

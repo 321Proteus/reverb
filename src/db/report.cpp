@@ -1,9 +1,15 @@
+/**
+ * @file report.cpp
+ * @brief Report serialization into a netnode blob.
+ */
 #include "report.hpp"
 #include <netnode.hpp>
 
 namespace rv {
 
+/** @brief Netnode holding the report */
 static constexpr const char* NODE = "$ reverb.report";
+/** @brief Blob format version; other versions are ignored on load */
 static constexpr uchar VERSION = 2;
 
 void store_report(const std::vector<report::report_entry_t>& es) {
@@ -39,7 +45,7 @@ bool load_report(std::vector<report::report_entry_t>& out) {
 		report::report_entry_t e;
 
 		const uchar kind = d.unpack_db();
-		if (kind > report::CHILD) return false;
+		if (kind > report::ADDR) return false;
 
 		e.kind = report::entry_kind_t(kind);
 		e.ea = ea_t(d.unpack_ea64());

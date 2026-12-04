@@ -5,13 +5,20 @@
 #include "decomp/ctree.hpp"
 #include "decomp/analysis.hpp"
 #include "decomp/stores.hpp"
-#include <algorithm>
 #include <map>
 
 namespace rv {
 
-// The compared value in an if condition (a call, or the result variable of
-// an inlined compare loop), and the branch that holds the match
+/**
+ * @brief The compared value in an if condition (a call, or the result variable
+ * of an inlined compare loop)
+ *
+ * Accepts `cmp`, `!cmp` and `cmp ==`/`!= 0`.
+ *
+ * @param c       Condition
+ * @param in_then Receives whether the match is in the then-branch
+ * @return The call or variable, or null
+ */
 static cexpr_t* cmp_operand(cexpr_t* c, bool& in_then) {
 	c = strip_casts(c);
 	in_then = false;
@@ -19,18 +26,19 @@ static cexpr_t* cmp_operand(cexpr_t* c, bool& in_then) {
 	if (c->op == cot_lnot) {
 		in_then = true;
 		c = strip_casts(c->x);
-
 	} else if (c->op == cot_eq || c->op == cot_ne) {
 		cexpr_t* z = strip_casts(c->y);
 		if (z->op != cot_num || z->numval() != 0) return nullptr;
-
 		in_then = c->op == cot_eq;
 		c = strip_casts(c->x);
 	}
-
 	return c->op == cot_call || c->op == cot_var ? c : nullptr;
 }
 
+/**
+ * @brief Whether @p e is a string literal, or the address of one in data; @p
+ * out receives its text
+ */
 static bool literal_expr(cexpr_t* e, qstring& out) {
 	e = strip_casts(e);
 	if (e->op == cot_ref) e = strip_casts(e->x);
@@ -43,21 +51,31 @@ static bool literal_expr(cexpr_t* e, qstring& out) {
 		   read_utf8(e->obj_ea, out) && !out.empty();
 }
 
+/**
+ * @brief Whether one of the arguments of @p call is a string literal; @p out
+ * receives it
+ */
 static bool literal_arg(cexpr_t* call, qstring& out) {
 	for (carg_t& a : *call->a)
 		if (literal_expr(&a, out)) return true;
 	return false;
 }
 
-// The statement itself, or the last one of a block. A branch that returns
-// ends in the return, even when it logs something first
+/**
+ * @brief The statement itself, or the last one of a block
+ *
+ * A branch that returns ends in the return, even when it logs something first.
+ */
 static cinsn_t* last_stmt(cinsn_t* i) {
 	if (i != nullptr && i->op == cit_block)
 		i = i->cblock->empty() ? nullptr : &i->cblock->back();
 	return i;
 }
 
-// return &x; or return x; (array decay)
+/**
+ * @brief The object that `return &x;` or `return x;` (array decay) returns, or
+ * BADADDR
+ */
 static ea_t returned_obj(cinsn_t* i) {
 	i = last_stmt(i);
 	if (i == nullptr || i->op != cit_return) return BADADDR;
@@ -67,19 +85,16 @@ static ea_t returned_obj(cinsn_t* i) {
 	return e->op == cot_obj ? e->obj_ea : BADADDR;
 }
 
-// return 0; or return nullptr;
-static bool returns_null(cinsn_t* i) {
-	i = last_stmt(i);
-	if (i == nullptr || i->op != cit_return) return false;
-
-	cexpr_t* e = strip_casts(&i->creturn->expr);
-	return e->op == cot_num && e->numval() == 0;
-}
-
+/**
+ * @brief Whether @p c is an `&&` or `||`
+ */
 static bool is_compound(const cexpr_t* c) {
 	return c->op == cot_land || c->op == cot_lor;
 }
 
+/**
+ * @brief Finds the statement carrying the goto label @c num
+ */
 struct label_finder_t : public ctree_visitor_t {
 	int num;
 	cinsn_t* found = nullptr;
@@ -93,7 +108,10 @@ struct label_finder_t : public ctree_visitor_t {
 	}
 };
 
-// Result variables of inlined compare loops, mapped to the literal:
+/**
+ * @brief Maps the result variables of inlined compare loops to the literal they
+ * compare with
+ */
 struct inline_cmp_finder_t : public ctree_visitor_t {
 	const std::set<int>& vars;
 	std::map<int, qstring> ids;
@@ -133,80 +151,75 @@ struct inline_cmp_finder_t : public ctree_visitor_t {
 	}
 };
 
-struct cmp_var_t {
-	qstring id;
-	bool match_nonzero = false;
-};
+/**
+ * @brief Maps locals assigned exactly once to the assigned expression
+ */
+struct single_asg_finder_t : public ctree_visitor_t {
+	std::map<int, cexpr_t*> rhs;
+	std::map<int, int> count;
 
-struct cmp_var_finder_t : public ctree_visitor_t {
-	const std::set<int>& vars;
-	std::map<int, cmp_var_t> found;
-
-	cmp_var_finder_t(const std::set<int>& v)
-		: ctree_visitor_t(CV_FAST), vars(v) {}
+	single_asg_finder_t() : ctree_visitor_t(CV_FAST) {}
 
 	int idaapi visit_expr(cexpr_t* e) override {
 		if (e->op != cot_asg) return 0;
+
 		cexpr_t* l = strip_casts(e->x);
 		if (l->op != cot_var) return 0;
 
-		cmp_var_t c;
-		cexpr_t* r = strip_casts(e->y);
-		if (r->op == cot_eq || r->op == cot_ne) {
-			cexpr_t* z = strip_casts(r->y);
-			if (z->op != cot_num || z->numval() != 0) return 0;
+		if (++count[l->v.idx] == 1) rhs[l->v.idx] = e->y;
+		else
+			rhs.erase(l->v.idx);
 
-			c.match_nonzero = r->op == cot_eq;
-			r = strip_casts(r->x);
-		}
-
-		if (r->op == cot_call && arg_pos(r, vars) >= 0 && literal_arg(r, c.id))
-			found[l->v.idx] = c;
 		return 0;
 	}
 };
 
-struct var_writer_t : public ctree_visitor_t {
-	int var;
-	bool found = false;
-
-	var_writer_t(int v) : ctree_visitor_t(CV_FAST), var(v) {}
-
-	int idaapi visit_expr(cexpr_t* e) override {
-		cexpr_t* x = e->x != nullptr ? strip_casts(e->x) : nullptr;
-		const bool writes = (is_assignment(e->op) || e->op == cot_ref ||
-							 e->op == cot_preinc || e->op == cot_postinc ||
-							 e->op == cot_predec || e->op == cot_postdec);
-		if (writes && x != nullptr && x->op == cot_var && x->v.idx == var) {
-			found = true;
-			return 1;
-		}
-		return 0;
-	}
-};
-
-static bool writes_var(cinsn_t* i, int var) {
-	var_writer_t w(var);
-	w.apply_to(i, nullptr);
-	return w.found;
+/**
+ * @brief The object @p e is the address of (`&x`, or `x` for an array), or
+ * BADADDR
+ */
+static ea_t obj_of(cexpr_t* e) {
+	e = strip_casts(e);
+	if (e->op == cot_ref) e = strip_casts(e->x);
+	return e->op == cot_obj ? e->obj_ea : BADADDR;
 }
 
-// Has a return anywhere inside
-struct return_finder_t : public ctree_visitor_t {
-	bool found = false;
-	return_finder_t() : ctree_visitor_t(CV_FAST) {}
-	int idaapi visit_insn(cinsn_t* i) override {
-		if (i->op != cit_return) return 0;
-		found = true;
-		return 1;
-	}
-};
+/**
+ * @brief Whether @p e (an assignment's left side) is local @p var
+ */
+static bool is_var(cexpr_t* e, int var) {
+	e = strip_casts(e);
+	return e->op == cot_var && e->v.idx == var;
+}
 
+/**
+ * @brief Whether anything under @p i assigns local @p var
+ */
+static bool assigns(cinsn_t* i, int var) {
+	struct finder_t : public ctree_visitor_t {
+		int var;
+		bool found = false;
+
+		finder_t(int v) : ctree_visitor_t(CV_FAST), var(v) {}
+		int idaapi visit_expr(cexpr_t* e) override {
+			if (e->op == cot_asg && is_var(e->x, var)) found = true;
+			return found;
+		}
+
+	} f(var);
+	f.apply_to(i, nullptr);
+	return f.found;
+}
+
+/**
+ * @brief Finds the `if (cmp(id, "literal")) return obj;` patterns of a function
+ */
 struct id_return_finder_t : public ctree_visitor_t {
 	cfunc_t* cf;
 	std::set<int> vars;
-	std::map<int, qstring> inline_ids;
-	std::map<int, cmp_var_t> cmp_vars;
+	std::map<int, qstring>
+		inline_ids; /**< Result variable of an inlined compare -> literal */
+	std::map<int, cexpr_t*> held; /**< Locals assigned once -> the value */
 	std::vector<id_return_t> out;
 
 	id_return_finder_t(cfunc_t* f, int var) : ctree_visitor_t(CV_FAST), cf(f) {
@@ -215,36 +228,148 @@ struct id_return_finder_t : public ctree_visitor_t {
 		icf.apply_to(&cf->body, nullptr);
 		inline_ids = std::move(icf.ids);
 
-		cmp_var_finder_t cvf(vars);
-		cvf.apply_to(&cf->body, nullptr);
-		cmp_vars = std::move(cvf.found);
+		single_asg_finder_t saf;
+		saf.apply_to(&cf->body, nullptr);
+		held = std::move(saf.rhs);
 	}
 
-	// cmp(id, "literal") in any of the accepted forms
-	bool id_cmp(cexpr_t* c, bool& in_then, qstring& id) {
+	/**
+	 * @brief Whether @p c is `cmp(id, "literal")` in any of the accepted forms
+	 *
+	 * @param c       Condition
+	 * @param in_then Receives whether the match is in the then-branch
+	 * @param id      Receives the literal
+	 */
+	bool id_cmp(cexpr_t* c, bool& in_then, qstring& id, int depth = 0) {
 		cexpr_t* x = cmp_operand(c, in_then);
 		if (x == nullptr) return false;
 		if (x->op == cot_var) {
-			if (auto it = inline_ids.find(x->v.idx); it != inline_ids.end()) {
+			auto it = inline_ids.find(x->v.idx);
+			if (it != inline_ids.end()) {
 				id = it->second;
 				return true;
 			}
 
-			auto it = cmp_vars.find(x->v.idx);
-			if (it == cmp_vars.end()) return false;
-			id = it->second.id;
-			if (it->second.match_nonzero) in_then = !in_then;
+			// v = strcmp(id, "a"); (or == 0) ... if (!v)
+			auto h = held.find(x->v.idx);
+			bool inner;
+			if (depth > 0 || h == held.end() ||
+				!id_cmp(h->second, inner, id, depth + 1))
+				return false;
+			in_then = in_then != inner;
 			return true;
 		}
-
 		return arg_pos(x, vars) >= 0 && literal_arg(x, id);
 	}
 
-	/*
-		The object a matched branch returns. A goto is followed to its label,
-		and a branch ending in if (other) return x; makes the match
-		conditional
-	*/
+	/**
+	 * @brief The value local @p var holds when control reaches @p at, from
+	 * the last plain `var = x;` before it (in its block or an enclosing one)
+	 */
+	ea_t value_before(cinsn_t* at, int var) {
+		for (citem_t* cur = at; cur != nullptr;) {
+			citem_t* p = cf->body.find_parent_of(cur);
+			if (p == nullptr) return BADADDR;
+
+			if (p->op == cit_block) {
+				cblock_t* b = ((cinsn_t*)p)->cblock;
+				auto it = b->begin();
+				while (it != b->end() && &*it != cur)
+					it++;
+				while (it != b->begin()) {
+					cinsn_t& s = *--it;
+					if (s.op == cit_expr && s.cexpr->op == cot_asg &&
+						is_var(s.cexpr->x, var))
+						return obj_of(s.cexpr->y);
+
+					if (assigns(&s, var)) return BADADDR;
+				}
+			} else if (p->op != cit_if)
+				return BADADDR; // loops and switches: not straight-line
+			cur = p;
+		}
+
+		return BADADDR;
+	}
+
+	/**
+	 * @brief The object returned when control leaves @p from (an if, or a
+	 * branch that ends without returning) and goes on to what follows
+	 *
+	 * `result = &a; if (cmp(id, "a")) { ...other checks... } return result;`
+	 */
+	ea_t fallthrough_obj(cinsn_t* from) {
+		std::map<int, ea_t> later; // locals assigned on the way
+		int gotos = 0;
+
+		for (citem_t* cur = from; cur != nullptr;) {
+			citem_t* p = cf->body.find_parent_of(cur);
+			if (p == nullptr) return BADADDR;
+			if (p->op == cit_if) {
+				cur = p;
+				continue;
+			}
+			if (p->op != cit_block) return BADADDR;
+
+			cblock_t* b = ((cinsn_t*)p)->cblock;
+			auto it = b->begin();
+			while (it != b->end() && &*it != cur)
+				++it;
+			if (it == b->end()) return BADADDR;
+
+			for (++it; it != b->end(); ++it) {
+				cinsn_t& s = *it;
+
+				if (s.op == cit_expr && s.cexpr->op == cot_asg) {
+					cexpr_t* l = strip_casts(s.cexpr->x);
+					if (l->op == cot_var) later[l->v.idx] = obj_of(s.cexpr->y);
+					continue;
+				}
+
+				if (s.op == cit_expr) continue;
+
+				if (s.op == cit_goto && ++gotos <= 4) {
+
+					label_finder_t lf(s.cgoto->label_num);
+					lf.apply_to(&cf->body, nullptr);
+					if (lf.found == nullptr) return BADADDR;
+
+					return lf.found->op == cit_return
+							   ? ret_obj(lf.found, later, from)
+							   : BADADDR;
+				}
+
+				if (s.op == cit_return) return ret_obj(&s, later, from);
+				return BADADDR;
+			}
+			cur = p;
+		}
+
+		return BADADDR;
+	}
+
+	/**
+	 * @brief What return @p r returns, reading a returned local from @p later
+	 * or from before @p from
+	 */
+	ea_t ret_obj(cinsn_t* r, const std::map<int, ea_t>& later, cinsn_t* from) {
+		cexpr_t* e = strip_casts(&r->creturn->expr);
+		if (e->op != cot_var) return obj_of(e);
+
+		auto it = later.find(e->v.idx);
+		return it != later.end() ? it->second : value_before(from, e->v.idx);
+	}
+
+	/**
+	 * @brief The object a matched branch returns
+	 *
+	 * A goto is followed to its label, and a branch ending in `if (other)
+	 * return x;` makes the match conditional.
+	 *
+	 * @param i    Branch
+	 * @param cond Set when the match is conditional
+	 * @return The returned object, or BADADDR
+	 */
 	ea_t branch_obj(cinsn_t* i, bool& cond, int depth = 0) {
 		i = last_stmt(i);
 		if (i == nullptr || depth > 4) return BADADDR;
@@ -261,8 +386,13 @@ struct id_return_finder_t : public ctree_visitor_t {
 		return returned_obj(i);
 	}
 
-	// Ids of a compound condition that make it true, so they match in the
-	// then-branch.
+	/**
+	 * @brief Collects the ids of a compound condition that make it true, so
+	 * they match in the then-branch
+	 *
+	 * @param cond Ids are conditional (under an `&&`)
+	 * @return false if the condition cannot be read that way
+	 */
 	bool collect(cexpr_t* c, bool cond, std::vector<id_return_t>& ids) {
 		c = strip_casts(c);
 		if (is_compound(c)) {
@@ -281,7 +411,10 @@ struct id_return_finder_t : public ctree_visitor_t {
 		return true;
 	}
 
-	// The ids an if compares with, and whether they match in the then-branch
+	/**
+	 * @brief The ids an if compares with, and whether they match in the
+	 * then-branch
+	 */
 	bool id_check(cinsn_t* i, bool& in_then, std::vector<id_return_t>& ids) {
 		ids.clear();
 		if (i->op != cit_if) return false;
@@ -310,137 +443,29 @@ struct id_return_finder_t : public ctree_visitor_t {
 		return true;
 	}
 
-	/*
-		The value var holds when control reaches `i` (the last `var = &obj` or
-		`var = obj` before it BADADDR when var is written otherwise
-	*/
-	ea_t value_before(cinsn_t* i, int var) {
-		for (cinsn_t* cur = i;;) {
-			citem_t* p = cf->body.find_parent_of(cur);
-			if (p == nullptr || p->is_expr()) return BADADDR;
-
-			cinsn_t* pi = (cinsn_t*)p;
-
-			if (pi->op == cit_block) {
-				cblock_t* b = pi->cblock;
-				auto it = std::find_if(b->begin(), b->end(),
-					[&](const cinsn_t& s) { return &s == cur; });
-
-				while (it != b->begin()) {
-					cinsn_t& s = *--it;
-					if (!writes_var(&s, var)) continue;
-					if (s.op != cit_expr || s.cexpr->op != cot_asg)
-						return BADADDR;
-
-					cexpr_t* l = strip_casts(s.cexpr->x);
-					cexpr_t* r = strip_casts(s.cexpr->y);
-					if (l->op != cot_var || l->v.idx != var) return BADADDR;
-
-					if (r->op == cot_ref) r = strip_casts(r->x);
-					return r->op == cot_obj ? r->obj_ea : BADADDR;
-				}
-
-			} else if (pi->op != cit_if) {
-				return BADADDR; // a loop or switch - nonlinear
-			}
-			cur = pi;
-		}
-	}
-
-	/*
-		What the function returns when `i` is passed without taking its
-		branch: the first return reached after it. `return &obj;` is the object,
-		`return v;` the value v had before `i`, when nothing on the way writes
-	   v. A return passed inside another statement on the way makes the match
-	   conditional
-	*/
-	ea_t fallthrough_obj(cinsn_t* i, bool& cond) {
-		std::vector<cinsn_t*> path;
-
-		for (cinsn_t* cur = i;;) {
-			citem_t* p = cf->body.find_parent_of(cur);
-			if (p == nullptr || p->is_expr()) return BADADDR;
-			cinsn_t* pi = (cinsn_t*)p;
-
-			if (pi->op == cit_if) {
-				cur = pi;
-				continue;
-			}
-			if (pi->op != cit_block) return BADADDR; // loops, switch
-
-			bool after = false;
-			for (cinsn_t& s : *pi->cblock) {
-				if (&s == cur) {
-					after = true;
-					continue;
-				}
-				if (!after) continue;
-
-				if (s.op == cit_return) {
-					cexpr_t* e = strip_casts(&s.creturn->expr);
-					if (e->op != cot_var) return returned_obj(&s);
-					for (cinsn_t* w : path)
-						if (writes_var(w, e->v.idx)) return BADADDR;
-					return value_before(i, e->v.idx);
-				}
-				if (s.op == cit_goto || s.op == cit_break ||
-					s.op == cit_continue)
-					return BADADDR;
-
-				return_finder_t rf;
-				rf.apply_to(&s, nullptr);
-				cond |= rf.found;
-				path.push_back(&s);
-			}
-			cur = pi;
-		}
-	}
-
-	void add_at(std::vector<id_return_t>& ids, ea_t ea, bool cond) {
+	/**
+	 * @brief Records @p ids as returning what the branch returns, if it returns
+	 * an object
+	 */
+	void add(std::vector<id_return_t>& ids, cinsn_t* branch, cinsn_t* ifi) {
+		bool cond = false;
+		const ea_t ea =
+			branch == nullptr ? fallthrough_obj(ifi) : branch_obj(branch, cond);
 		if (ea == BADADDR) return;
 		for (id_return_t& r : ids) {
 			r.ea = ea;
 			r.conditional |= cond;
-
-			auto same = [&](const id_return_t& o) {
-				return o.id == r.id && o.ea == r.ea;
-			};
-			if (std::none_of(out.begin(), out.end(), same)) out.push_back(r);
+			out.push_back(r);
 		}
-	}
-
-	void add(std::vector<id_return_t>& ids, cinsn_t* branch) {
-		bool cond = false;
-		const ea_t ea = branch_obj(branch, cond);
-		add_at(ids, ea, cond);
 	}
 
 	int idaapi visit_insn(cinsn_t* i) override {
 		std::vector<id_return_t> ids;
 		bool in_then;
-		if (id_check(i, in_then, ids)) {
-			if (in_then || i->cif->ielse != nullptr) {
-				add(ids, in_then ? i->cif->ithen : i->cif->ielse);
-				return 0;
-			}
-
-			// result = &a; if (cmp(id, "a")) { ... } return result;
-			bool cond = false;
-			add_at(ids, fallthrough_obj(i, cond), cond);
-			return 0;
-		}
-		if (i->op != cit_block) return 0;
-
+		// a match without its own branch falls through to what follows:
 		// if (cmp(id, "a")) return 0; return &a;
-		cblock_t* b = i->cblock;
-		for (auto it = b->begin(); it != b->end(); ++it) {
-			auto next = it;
-			if (++next == b->end()) break;
-
-			if (id_check(&*it, in_then, ids) && !in_then &&
-				it->cif->ielse == nullptr && returns_null(it->cif->ithen))
-				add(ids, &*next);
-		}
+		if (id_check(i, in_then, ids))
+			add(ids, in_then ? i->cif->ithen : i->cif->ielse, i);
 		return 0;
 	}
 };

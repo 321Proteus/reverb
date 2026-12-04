@@ -1,6 +1,11 @@
+/**
+ * @file stores.cpp
+ * @brief Address folding and constant store collection, see stores.hpp.
+ */
 #include "decomp/stores.hpp"
 #include "decomp/sse.hpp"
 #include "decomp/analysis.hpp"
+#include "decomp/returns.hpp"
 #include <pro.h>
 
 int64 scaled_off(const cexpr_t* e, int64 k) {
@@ -49,7 +54,12 @@ bool fold_addr(cexpr_t* e, const alias_map_t* alias, loc_t& out) {
 		return e->type.is_array() && fold_lvalue(e, alias, out, sz);
 	}
 
-	case cot_ref: { // &a1->field, &a1[3]
+	case cot_ref: { // &a1->field, &a1[3], &global
+		cexpr_t* x = strip_casts(e->x);
+		if (x->op == cot_obj) {
+			out = loc_t{ GLOBAL_ROOT, int64(x->obj_ea) };
+			return true;
+		}
 		int sz;
 		return fold_lvalue(e->x, alias, out, sz);
 	}
@@ -79,13 +89,68 @@ static bool fold_object(cexpr_t* e, const alias_map_t* a, loc_t& out) {
 	e = strip_casts(e);
 
 	if (e->op == cot_var) return fold_addr(e, a, out); // the local itself
+	if (e->op == cot_obj) { // a global: Factory::info.cardinality
+		out = loc_t{ GLOBAL_ROOT, int64(e->obj_ea) };
+		return true;
+	}
 	int sz;
 	return fold_lvalue(e, a, out, sz);
+}
+
+/**
+ * @brief The part of its operand that a `LOBYTE`/`HIBYTE`/`BYTEn`/`LOWORD`/...
+ * helper selects: byte offset and size, little-endian
+ *
+ * @return false for any other helper
+ */
+static bool part_helper(const char* h, int whole, int& off, int& size) {
+	struct part_t {
+		const char* prefix;
+		int size;
+	};
+	static const part_t PARTS[] = { { "BYTE", 1 }, { "WORD", 2 },
+		{ "DWORD", 4 } };
+
+	for (const part_t& p : PARTS) {
+		const size_t n = strlen(p.prefix);
+		const char* tail = nullptr;
+		bool lo = false, hi = false;
+
+		if (strncmp(h, "LO", 2) == 0 && strcmp(h + 2, p.prefix) == 0) lo = true;
+		else if (strncmp(h, "HI", 2) == 0 && strcmp(h + 2, p.prefix) == 0)
+			hi = true;
+		else if (strncmp(h, p.prefix, n) == 0 && h[n] >= '1' && h[n] <= '9' &&
+				 h[n + 1] == '\0')
+			tail = h + n;
+		else
+			continue;
+
+		size = p.size;
+		off = lo ? 0 : hi ? whole - p.size : (*tail - '0') * p.size;
+		return off >= 0 && off + size <= whole;
+	}
+	return false;
 }
 
 bool fold_lvalue(cexpr_t* e, const alias_map_t* alias, loc_t& out, int& size) {
 	e = strip_casts(e);
 	if (e == nullptr) return false;
+
+	// HIBYTE(v2[-1].flags) = c
+	if (e->op == cot_call && e->a != nullptr && e->a->size() == 1 &&
+		!inf_is_be()) {
+		cexpr_t* fn = strip_casts(e->x);
+		int whole, off, part;
+
+		if (fn->op != cot_helper ||
+			!fold_lvalue(&e->a->at(0), alias, out, whole) ||
+			!part_helper(fn->helper, whole, off, part))
+			return false;
+
+		out.off += off;
+		size = part;
+		return true;
+	}
 
 	if (e->op == cot_ptr && fold_addr(e->x, alias, out)) {
 		size = e->ptrsize;
@@ -344,8 +409,13 @@ val_t store_collector_t::value_of(cexpr_t* e) {
 		loc_t l;
 		if ((e->type.is_ptr() || e->type.get_size() == size_t(ptr_size())) &&
 			fold_addr(e, &alias, l)) {
-			v.t = val_t::LOCAL;
-			v.loc = l;
+			if (l.var == GLOBAL_ROOT) {
+				v.t = val_t::ADDR;
+				v.ea = ea_t(l.off);
+			} else {
+				v.t = val_t::LOCAL;
+				v.loc = l;
+			}
 		}
 		return v;
 	}
@@ -373,7 +443,8 @@ int idaapi store_collector_t::visit_expr(cexpr_t* e) {
 		if (lhs->op == cot_var) {
 			const int var = lhs->v.idx;
 			loc_t l;
-			if (fold_addr(e->y, &alias, l) && l.var != var)
+			if ((fold_addr(e->y, &alias, l) || returns_first_arg(e->y, l)) &&
+				l.var != var)
 				alias[var] = l; // e.g. v3 = a1 + 48
 			else
 				alias.erase(var); // reassigned to something else
@@ -512,9 +583,7 @@ void store_collector_t::add_sub_copy(cexpr_t* e) {
 }
 
 bool store_collector_t::add_loop_copy(cexpr_t* asg) {
-	int dst, src;
-	if (!post_inc_deref(asg->x, dst)) return false;
-
+	int src;
 	cexpr_t* y = strip_casts(asg->y);
 	if (y->op == cot_var) {
 		auto it = byte_src.find(y->v.idx);
@@ -525,8 +594,20 @@ bool store_collector_t::add_loop_copy(cexpr_t* asg) {
 	}
 
 	store_t c;
-	auto a = alias.find(dst);
-	c.loc = a != alias.end() ? a->second : loc_t{ dst, 0 };
+	if (int dst; post_inc_deref(asg->x, dst)) {
+		auto a = alias.find(dst);
+		c.loc = a != alias.end() ? a->second : loc_t{ dst, 0 };
+	} else {
+		/*
+			GCC advances the destination first and stores behind it:
+				p = (T *)((char *)p + 1);
+				p[-1].last[63] = c;
+			The alias already holds the advanced pointer, so the store folds
+			to where the first byte lands.
+		*/
+		int sz;
+		if (!fold_lvalue(asg->x, &alias, c.loc, sz) || sz != 1) return false;
+	}
 
 	auto it = var_vals.find(src);
 	if (it != var_vals.end()) c.val = it->second;
@@ -535,6 +616,145 @@ bool store_collector_t::add_loop_copy(cexpr_t* asg) {
 	c.text = expr_str(asg, cf);
 	copies.push_back(std::move(c));
 	return true;
+}
+
+bool store_collector_t::returns_first_arg(cexpr_t* e, loc_t& out) {
+	e = strip_casts(e);
+	if (!inline_calls || e == nullptr || e->op != cot_call || e->a == nullptr ||
+		e->a->empty())
+		return false;
+
+	cexpr_t* fn = strip_casts(e->x);
+	if (fn->op != cot_obj || !is_code_addr(fn->obj_ea)) return false;
+
+	const ea_t callee = rv::resolve_thunk(fn->obj_ea);
+	if (in_extern_seg(callee)) return false;
+
+	auto it = self_returning.find(callee);
+	if (it == self_returning.end()) {
+		bool r = false;
+		cfuncptr_t ccf = rv::decompile_at(callee);
+		loc_t l;
+
+		if (ccf != nullptr && !ccf->argidx.empty() && rv::return_loc(ccf, l))
+			r = l.var == ccf->argidx[0] && l.off == 0;
+
+		it = self_returning.emplace(callee, r).first;
+	}
+
+	return it->second && fold_addr(&e->a->at(0), &alias, out);
+}
+
+/**
+ * @brief A callee that sets or clears one bit field of its object by a
+ * parameter: `flags = on ? flags | K : flags & ~K`
+ */
+struct bit_setter_t {
+	uint64 bits = 0; /**< K */
+	int param = -1;	 /**< Position of the deciding parameter */
+};
+
+/**
+ * @brief Reads @p cf as a bit setter: an or with `K` and an and with `~K`
+ * (possibly on a byte of a local, `BYTE1(v) |= 0x10`), chosen by a condition
+ * on a single parameter
+ */
+static bool read_bit_setter(cfunc_t* cf, bit_setter_t& out) {
+	struct scan_t : public ctree_visitor_t {
+		cfunc_t* cf;
+		std::set<uint64> set, clr;
+		std::set<int> cond_params;
+		bool other = false; // conditions on anything else
+
+		scan_t(cfunc_t* f) : ctree_visitor_t(CV_FAST), cf(f) {}
+
+		// The byte shift of a BYTEn(v) operand, 0 otherwise
+		static int shift_of(cexpr_t* x, int& width) {
+			x = strip_casts(x);
+			width = int(x->type.get_size());
+			if (x->op != cot_call || x->a == nullptr || x->a->size() != 1)
+				return 0;
+
+			cexpr_t* h = strip_casts(x->x);
+			int off = 0, part = 0;
+			const int whole = int(x->a->at(0).type.get_size());
+
+			if (h->op == cot_helper &&
+				part_helper(h->helper, whole, off, part)) {
+				width = part;
+				return off;
+			}
+
+			return 0;
+		}
+
+		void cond(cexpr_t* c) {
+			struct vars_t : public ctree_visitor_t {
+				std::set<int> v;
+				vars_t() : ctree_visitor_t(CV_FAST) {}
+				int idaapi visit_expr(cexpr_t* e) override {
+					if (e->op == cot_var) v.insert(e->v.idx);
+					return 0;
+				}
+			} vs;
+
+			vs.apply_to_exprs(c, nullptr);
+			for (int v : vs.v) {
+				auto it = std::find(cf->argidx.begin(), cf->argidx.end(), v);
+
+				if (it == cf->argidx.end()) other = true;
+				else
+					cond_params.insert(int(it - cf->argidx.begin()));
+			}
+		}
+
+		int idaapi visit_insn(cinsn_t* i) override {
+			if (i->op == cit_if) cond(&i->cif->expr);
+
+			else if (i->op != cit_block && i->op != cit_expr &&
+					 i->op != cit_return)
+				other = true; // loops, switches: not a plain setter
+			return 0;
+		}
+
+		int idaapi visit_expr(cexpr_t* e) override {
+			const bool is_or = e->op == cot_bor || e->op == cot_asgbor;
+			const bool is_and = e->op == cot_band || e->op == cot_asgband;
+			if (e->op == cot_tern) cond(e->x);
+			if (!is_or && !is_and) return 0;
+
+			cexpr_t* n = strip_casts(e->y);
+			if (n->op != cot_num) return 0;
+
+			int width = 0;
+			const int sh = (e->op == cot_asgbor || e->op == cot_asgband)
+							   ? shift_of(e->x, width)
+							   : (width = int(e->type.get_size()), 0);
+			if (width <= 0 || width > 8) return 0;
+
+			const uint64 mask =
+				width == 8 ? ~uint64(0) : (uint64(1) << (8 * width)) - 1;
+
+			const uint64 v = n->numval() & mask;
+			if (is_or) set.insert(v << (8 * sh));
+			else
+				clr.insert((~v & mask) << (8 * sh));
+
+			return 0;
+		}
+
+	} sc(cf);
+	sc.apply_to(&cf->body, nullptr);
+
+	if (sc.other || sc.cond_params.size() != 1) return false;
+	for (uint64 k : sc.set)
+		if (k != 0 && sc.clr.count(k) != 0) {
+			out.bits = k;
+			out.param = *sc.cond_params.begin();
+			return out.param > 0;
+		}
+
+	return false;
 }
 
 void store_collector_t::inline_callee(cexpr_t* call) {
@@ -553,7 +773,7 @@ void store_collector_t::inline_callee(cexpr_t* call) {
 	if (ccf == nullptr || ccf->argidx.empty()) return;
 
 	store_collector_t sub(&*ccf);
-	sub.inline_calls = inline_depth > 1;
+	sub.inline_calls = inline_depth > 0;
 	sub.inline_depth = inline_depth - 1;
 	sub.bind_locals = bind_locals;
 
@@ -571,10 +791,64 @@ void store_collector_t::inline_callee(cexpr_t* call) {
 
 	sub.apply_to(&ccf->body, nullptr);
 
+	/*
+		A bit setter stores a value it computed from the field:
+			flags = on ? flags | 0x10 : flags & ~0x10
+		With the deciding argument known it is a |= of the bit, or nothing.
+		Otherwise the bit is left out rather than hiding the field.
+	*/
+	const int self_var = ccf->argidx[0];
+	const store_t* dropped = nullptr;
+	if (bit_setter_t bs; read_bit_setter(&*ccf, bs)) {
+		// The store of the field the setter reads: the location shows up
+		// besides the store's own left side
+		struct load_finder_t : public ctree_visitor_t {
+			int var;
+			int64 off;
+			int uses = 0;
+			load_finder_t(int v, int64 o)
+				: ctree_visitor_t(CV_FAST), var(v), off(o) {}
+
+			int idaapi visit_expr(cexpr_t* e) override {
+				if ((e->op == cot_ptr || e->op == cot_memptr) &&
+					is_load_of(e, var, off))
+					uses++;
+				return 0;
+			}
+		};
+
+		std::vector<store_t*> rmw;
+		for (store_t& s : sub.stores) {
+			if (s.loc.var != self_var || s.is_or || s.val.t != val_t::UNKNOWN)
+				continue;
+
+			load_finder_t lf(self_var, s.loc.off);
+			lf.apply_to(&ccf->body, nullptr);
+
+			if (lf.uses >= 2) rmw.push_back(&s);
+		}
+
+		if (rmw.size() == 1) {
+			const val_t on = size_t(bs.param) < call->a->size()
+								 ? value_of(&call->a->at(bs.param))
+								 : val_t{};
+			store_t& s = *rmw[0];
+
+			if (on.t == val_t::NUM && on.num != 0 || on.t == val_t::ADDR ||
+				on.t == val_t::STR) {
+				s.is_or = true;
+				s.val.t = val_t::NUM;
+				s.val.num = bs.bits;
+			} else
+				dropped = &s;
+		}
+	}
+
 	// The callee's this, moved to base; other callee locals mean nothing here
 	const int self = ccf->argidx[0];
-	auto move = [&](store_t s, std::vector<store_t>& to) {
-		if (s.loc.var != self) return false;
+	auto move = [&](const store_t& from, std::vector<store_t>& to) {
+		if (from.loc.var != self || &from == dropped) return false;
+		store_t s = from;
 		s.loc = loc_t{ base.var, base.off + s.loc.off };
 
 		if (s.val.t == val_t::LOCAL) {

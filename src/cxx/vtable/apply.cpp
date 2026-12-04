@@ -1,6 +1,13 @@
+/**
+ * @file apply.cpp
+ * @brief Applies the vtable model to the IDB: types, names, prototypes,
+ * comments.
+ */
 #include "apply.hpp"
 #include "db/read.hpp"
+#include "debugger/breakpoint.hpp"
 #include "layout.hpp"
+#include "ui/widgets/progress.hpp"
 #include <bytes.hpp>
 #include <funcs.hpp>
 #include <name.hpp>
@@ -37,6 +44,12 @@ tinfo_t find_class_type(const qstring& cls) {
 
 namespace rv::vtbl {
 
+/**
+ * @brief Sets the "shared by N vtable slots" function comment, replacing an
+ * earlier one
+ *
+ * @return true if the comment changed
+ */
 static bool set_shared_cmt(ea_t f, int refs) {
 	qstring cmt, out, line;
 	line.sprnt("shared by %d vtable slots", refs);
@@ -63,6 +76,10 @@ static bool set_shared_cmt(ea_t f, int refs) {
 	return out != cmt && set_func_cmt(func, out.c_str(), true);
 }
 
+/**
+ * @brief Prototype for the function in slot @p s: the interface member type,
+ * with this retyped to the owner class where that is valid
+ */
 static tinfo_t slot_prototype(
 	const slot_rec& s, const func_rec& fr, const label_policy& p) {
 	tinfo_t ft = s.type.is_ptr() ? s.type.get_pointed_object() : s.type;
@@ -106,7 +123,9 @@ label_stats apply(const model& m, const label_policy& p) {
 			failed.insert(r.ea);
 	}
 
+	ui::progress_t prog("Labeling the vtable slots", m.funcs.size());
 	for (const auto& [f, fr] : m.funcs) {
+		if (!prog.step()) break;
 
 		switch (fr.kind) {
 		case func_kind::PURECALL:  st.purecall++; continue;
@@ -140,10 +159,13 @@ label_stats apply(const model& m, const label_policy& p) {
 			continue;
 		}
 
+		debug::note_role(f, fr.name.c_str());
+
 		// Names are unique within the model; one taken outside it is not
 		// suffixed
 		if (p.rename && has_dummy_name(get_flags(f))) {
-			if (set_name(f, fr.name.c_str(), SN_NOWARN)) st.named++;
+			if (set_name(f, fr.name.c_str(), SN_NOWARN | SN_NOCHECK))
+				st.named++;
 			else
 				st.name_taken++;
 		}

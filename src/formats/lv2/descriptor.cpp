@@ -9,7 +9,7 @@
 #include "db/types.hpp"
 #include "decomp/analysis.hpp"
 #include "formats/fn_table.hpp"
-#include "ui/report.hpp"
+#include "ui/views/report.hpp"
 #include <algorithm>
 #include <name.hpp>
 #include <segment.hpp>

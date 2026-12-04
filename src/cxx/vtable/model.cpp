@@ -2,14 +2,21 @@
 #include "db/read.hpp"
 #include "db/type_name.hpp"
 #include "layout.hpp"
+#include "ui/widgets/progress.hpp"
 #include <algorithm>
 #include <allins.hpp>
 #include <funcs.hpp>
 #include <idp.hpp>
 #include <name.hpp>
+#include <set>
 #include <tuple>
 #include <ua.hpp>
 
+/**
+ * @file model.cpp
+ * @brief Vtable model: collection, owner resolution and naming of slot
+ * functions.
+ */
 namespace rv::vtbl {
 
 constexpr uint16 R_CX = 1, R_SP = 4, R_BP = 5, R_DI = 7;
@@ -18,7 +25,9 @@ static bool is_reg(const op_t& o, uint16 r) {
 	return o.type == o_reg && o.reg == r;
 }
 
-// Immediate or displacement as by operand size
+/**
+ * @brief Immediate or displacement @p v sign-extended by operand size
+ */
 static sval_t signed_val(const op_t& o, uval_t v) {
 	switch (get_dtype_size(o.dtype)) {
 	case 1:	 return sval_t(int8(v));
@@ -28,11 +37,13 @@ static sval_t signed_val(const op_t& o, uval_t v) {
 	}
 }
 
-/*
-	this += delta: add/sub rcx/rdi/ecx, imm; lea rcx, [rcx+imm]; stdcall
-	add/sub dword ptr [esp+4], imm ([esp+8] or [ebp+8] inside a frame).
-	specflag1 = has SIB, specflag2 = SIB byte (index 4 = none)
-*/
+/**
+ * @brief Recognizes an instruction adding a constant to this
+ *
+ * `this += delta`: `add/sub rcx/rdi/ecx, imm`; `lea rcx, [rcx+imm]`; stdcall
+ * `add/sub dword ptr [esp+4], imm` (`[esp+8]` or `[ebp+8]` inside a frame).
+ * specflag1 = has SIB, specflag2 = SIB byte (index 4 = none)
+ */
 static bool this_adjust(const insn_t& in, bool frame, sval_t& delta) {
 	const bool x64 = inf_is_64bit();
 	auto this_reg = [&](const op_t& o) {
@@ -116,11 +127,17 @@ bool adjustor_thunk(ea_t ea, ea_t* target, sval_t* delta) {
 	return false;
 }
 
+/**
+ * @brief Whether the vtable type @p t fits in @p extent slots
+ */
 static bool fits(const tinfo_t& t, size_t extent) {
 	const size_t sz = t.get_size();
 	return sz != BADSIZE && sz != 0 && sz / ptr_size() <= extent;
 }
 
+/**
+ * @brief Looks up the `<iface>_vtbl` struct for @p iface
+ */
 static bool vtbl_type(const qstring& iface, tinfo_t& out) {
 	const qstring n = resolve_type(VST3_SCOPE, (iface + "_vtbl").c_str());
 	return !n.empty() && out.get_named_type(nullptr, n.c_str()) &&
@@ -194,7 +211,7 @@ bool model::add(
 	return true;
 }
 
-size_t model::add_rtti_vtables() {
+size_t model::add_rtti_vtables(const rtti::class_hierarchy* classes) {
 	const int psz = ptr_size();
 	size_t n = 0;
 
@@ -232,6 +249,12 @@ size_t model::add_rtti_vtables() {
 			ap = next + 2 * psz;
 		}
 	}
+
+	// without symbols: by the typeinfos
+	if (classes != nullptr)
+		for (const auto& [ti, node] : classes->nodes())
+			for (const ea_t vt : node.vtables)
+				if (index_.count(vt) == 0) add_rtti(vt);
 	return n;
 }
 
@@ -249,29 +272,59 @@ void model::collect() {
 	funcs.clear();
 
 	for (const table_rec& r : vtables) {
-		if (r.iface_vtbl.empty()) continue;
+		std::set<size_t> declared; // slots the interface type names
 
-		for_each_member(r.iface_vtbl, [&](const udm_t& m, size_t off) {
-			const size_t idx = off / ptr_size();
-			if (idx >= r.extent) return;
+		if (!r.iface_vtbl.empty())
+			for_each_member(r.iface_vtbl, [&](const udm_t& m, size_t off) {
+				const size_t idx = off / ptr_size();
+				if (idx >= r.extent) return;
+				declared.insert(idx);
+
+				slot_rec s;
+				s.func = read_slot(r.ea, idx);
+				if (!is_slot_target(s.func)) return;
+
+				s.vt = r.ea;
+				s.index = idx;
+				s.cls = r.cls.name.empty() ? r.iface : r.cls.name;
+				s.iface = r.iface;
+				s.method = m.name;
+				s.sub_offset = r.cls.sub_offset;
+				s.type = m.type;
+				slots.push_back(s);
+
+				// The thunk's target is labeled from the same slot and adjust
+				// this
+				ea_t target;
+				sval_t delta;
+
+				if (adjustor_thunk(s.func, &target, &delta) &&
+					is_slot_target(target)) {
+					s.func = target;
+					s.sub_offset += delta;
+					s.via_thunk = true;
+					slots.push_back(s);
+				}
+			});
+
+		// The rest of a primary RTTI vtable: methods no declared type names
+		if (r.cls.name.empty() || r.cls.sub_offset != 0) continue;
+		for (size_t idx = 0; idx < r.extent; idx++) {
+			if (declared.count(idx) != 0) continue;
 
 			slot_rec s;
 			s.func = read_slot(r.ea, idx);
-			if (!is_slot_target(s.func)) return;
+			if (!is_slot_target(s.func)) continue;
 
 			s.vt = r.ea;
 			s.index = idx;
-			s.cls = r.cls.name.empty() ? r.iface : r.cls.name;
-			s.iface = r.iface;
-			s.method = m.name;
-			s.sub_offset = r.cls.sub_offset;
-			s.type = m.type;
+			s.cls = r.cls.name;
+			s.method.sprnt("vfunc%u", unsigned(idx));
+			s.generic = true;
 			slots.push_back(s);
 
-			// The thunk's target is labeled from the same slot and adjust this
 			ea_t target;
 			sval_t delta;
-
 			if (adjustor_thunk(s.func, &target, &delta) &&
 				is_slot_target(target)) {
 				s.func = target;
@@ -279,21 +332,28 @@ void model::collect() {
 				s.via_thunk = true;
 				slots.push_back(s);
 			}
-		});
+		}
 	}
 
 	std::map<ea_t, std::vector<int>> by_func;
 	for (size_t i = 0; i < slots.size(); i++)
 		by_func[slots[i].func].push_back(int(i));
 
-	for (const auto& [f, recs] : by_func)
+	ui::progress_t p("Classifying the vtable slots", by_func.size());
+	for (const auto& [f, recs] : by_func) {
+		if (!p.step()) break;
 		classify(f, recs);
+	}
 
 	assign_names();
 }
 
-// Record for owner (any if null): direct before via thunk, primary before
-// secondary, then by address so the choice doesn't depend on discovery order
+/**
+ * @brief Best slot record of @p recs for @p owner (any if null), or -1
+ *
+ * Direct before via thunk, primary before secondary, then by address so the
+ * choice doesn't depend on discovery order.
+ */
 static int pick_rec(const std::vector<slot_rec>& slots,
 	const std::vector<int>& recs, const qstring* owner) {
 	auto key = [&](int i) {
@@ -310,11 +370,13 @@ static int pick_rec(const std::vector<slot_rec>& slots,
 	return best;
 }
 
-/*
-	The class a function shared by recs is named after: the only owner, an
-	owner that is a base of all the others, or else the deepest base all
-	owners share at their slot offsets (siblings inheriting one method)
-*/
+/**
+ * @brief Finds the owner of a function shared by @p recs
+ *
+ * The class a function shared by recs is named after: the only owner, an
+ * owner that is a base of all the others, or else the deepest base all
+ * owners share at their slot offsets (siblings inheriting one method)
+ */
 bool model::resolve_owner(const std::vector<int>& recs, func_rec& fr) const {
 	std::set<qstring> owners;
 	for (int i : recs)
@@ -381,9 +443,22 @@ bool model::resolve_owner(const std::vector<int>& recs, func_rec& fr) const {
 	return false;
 }
 
-void model::classify(ea_t f, const std::vector<int>& recs) {
+void model::classify(ea_t f, const std::vector<int>& all) {
 	func_rec fr;
 	fr.refs = slot_refs(f);
+
+	// A declared method wins over `vfuncN` slots of the same function; they
+	// still count as slots holding it
+	std::vector<int> recs;
+	for (int i : all)
+		if (!slots[i].generic) recs.push_back(i);
+	const int generic_direct = recs.empty() ? 0 : [&] {
+		int n = 0;
+		for (int i : all)
+			if (slots[i].generic && !slots[i].via_thunk) n++;
+		return n;
+	}();
+	if (recs.empty()) recs = all;
 
 	std::set<qstring> owners, methods, thunked;
 	int direct = 0;
@@ -397,7 +472,7 @@ void model::classify(ea_t f, const std::vector<int>& recs) {
 
 	// A thunk target also has a slot in the untyped part of its class's
 	// primary vtable (GCC/Clang), one per class at most
-	const int extra = fr.refs - direct;
+	const int extra = fr.refs - direct - generic_direct;
 
 	const qstring name = get_name(f);
 	func_t* pf = get_func(f);
@@ -425,12 +500,14 @@ void model::classify(ea_t f, const std::vector<int>& recs) {
 	funcs[f] = fr;
 }
 
-/*
-	"owner::method", "$thunk<off>" for thunks. Functions with the same name
-	are entry points of one method (GCC emits this-adjusted copies that are
-	not thunks): the lowest this offset keeps the name, the others get
-	"$adj<off>", offsets in hex.
-*/
+/**
+ * @brief Names the functions
+ *
+ * `owner::method`, `$thunk<off>` for thunks. Functions with the same name
+ * are entry points of one method (GCC emits this-adjusted copies that are
+ * not thunks): the lowest this offset keeps the name, the others get
+ * `$adj<off>`, offsets in hex.
+ */
 void model::assign_names() {
 	std::map<qstring, std::vector<ea_t>> by_name;
 
