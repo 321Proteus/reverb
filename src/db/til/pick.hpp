@@ -38,7 +38,8 @@ inline bool parse_version(const char* s, Version* out) {
  * @brief One installed til
  *
  * `rv_<name>_v<tag>[-<suffix>]_<abi>.til` for a versioned source,
- * `rv_<name>_<abi>.til` for one without versions.
+ * `rv_<name>_<abi>.til` for one without versions. The tag is
+ * `<major>_<minor>_<patch>`
  */
 struct TilEntry {
 	Version v;
@@ -91,7 +92,9 @@ inline bool parse_file_name(const std::string& fname, const std::string& fw,
 
 	TilEntry e;
 	int n = 0;
-	if (std::sscanf(tag.c_str(), "%d.%d.%d%n", &e.v.major, &e.v.minor,
+	if (std::sscanf(tag.c_str(), "%d_%d_%d%n", &e.v.major, &e.v.minor,
+			&e.v.patch, &n) < 3 &&
+		std::sscanf(tag.c_str(), "%d.%d.%d%n", &e.v.major, &e.v.minor,
 			&e.v.patch, &n) < 3)
 		return false;
 
@@ -128,8 +131,16 @@ inline Pick pick(const std::vector<TilEntry>& all, const Version& v) {
 
 		if (v < e.v) continue;
 
-		if (p.entry == nullptr || p.entry->v < e.v ||
-			(!(e.v < p.entry->v) && p.entry->suffix > e.suffix))
+		if (p.entry == nullptr || p.entry->v < e.v) {
+			p.entry = &e;
+			continue;
+		}
+		if (e.v < p.entry->v) continue;
+
+		const bool dotted = e.name.find('.') != std::string::npos;
+		const bool was_dotted = p.entry->name.find('.') != std::string::npos;
+		if (p.entry->suffix > e.suffix ||
+			(p.entry->suffix == e.suffix && was_dotted && !dotted))
 			p.entry = &e;
 	}
 

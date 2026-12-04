@@ -6,6 +6,7 @@
 #include "core/log.hpp"
 #include "db/til/pick.hpp"
 #include "db/type_name.hpp"
+#include "ui/widgets/progress.hpp"
 #include <diskio.hpp>
 #include <dirtree.hpp>
 #include <filesystem>
@@ -68,8 +69,7 @@ struct scanner_t : file_enumerator_t {
  * (`$IDAUSR/til/<proc>`, then `$IDADIR/til/<proc>`); the search is not
  * recursive
  */
-static std::vector<TilEntry> search_tils(
-	const Request& req, const char* abi, qstring* searched) {
+static qstrvec_t til_dirs() {
 	qstrvec_t dirs;
 
 	// get_ida_subdirs(
@@ -80,6 +80,12 @@ static std::vector<TilEntry> search_tils(
 	dirs.add(user_dir);
 	dirs.add(user_dir + "/pc");
 	dirs.add(user_dir + "/arm");
+	return dirs;
+}
+
+static std::vector<TilEntry> search_tils(
+	const Request& req, const char* abi, qstring* searched) {
+	const qstrvec_t dirs = til_dirs();
 
 	scanner_t sc;
 	sc.name = req.name;
@@ -129,8 +135,11 @@ static bool is_raw_til(const char* path) {
  * Stored beside it under a temporary name first and moved over the original
  * only when it is smaller and marked compressed, so a failure leaves the
  * original alone.
+ *
+ * @param before_out, after_out the sizes in bytes, on success
  */
-static bool compress_til(const char* path) {
+static bool compress_til(
+	const char* path, uint64* before_out, uint64* after_out) {
 	namespace fs = std::filesystem;
 	const fs::path file = fs::u8path(path);
 	const std::string dir = file.parent_path().u8string();
@@ -173,35 +182,98 @@ static bool compress_til(const char* path) {
 		return false;
 	}
 
-	rv_log("compressed %s: %u KB -> %u KB", base.c_str(),
-		unsigned(before / 1024), unsigned(after / 1024));
+	*before_out = before;
+	*after_out = after;
 	return true;
+}
+
+/** @brief The installed REverb tils still stored raw */
+static std::vector<std::string> raw_tils() {
+	struct collector_t : file_enumerator_t {
+		std::vector<std::string> found;
+		int visit_file(const char* file) override {
+			if (is_raw_til(file)) found.push_back(file);
+			return 0;
+		}
+	} c;
+
+	char answer[QMAXPATH];
+	for (const qstring& d : til_dirs())
+		enumerate_files(answer, sizeof(answer), d.c_str(), "rv_*.til", c);
+	return std::move(c.found);
+}
+
+/**
+ * @brief Compresses every raw REverb til, in a wait box with a cancel button
+ */
+static void compress_all() {
+	const std::vector<std::string> files = raw_tils();
+	ui::progress_t p(
+		"Compressing the type libraries", files.size(), ui::progress_t::OWN);
+
+	uint64 before = 0, after = 0;
+	unsigned done = 0, failed = 0;
+	for (const std::string& f : files) {
+		// The count is shown when the box is refreshed, before this one
+		if (!p.step(0)) break;
+
+		uint64 b = 0, a = 0;
+		if (compress_til(f.c_str(), &b, &a)) {
+			before += b;
+			after += a;
+			done++;
+		} else {
+			failed++;
+		}
+		if (!p.step()) break;
+	}
+
+	rv_log("Compressed %u of %u type libraries: %u MB -> %u MB%s", done,
+		unsigned(files.size()), unsigned(before >> 20), unsigned(after >> 20),
+		failed != 0 ? " (see above for the ones that failed)" : "");
 }
 
 /**
  * @brief Compresses @p file, which is about to be added, when it is stored raw
- * and the user agrees. The choice to compress libraries is kept in the IDA
- * registry: -1 not asked yet, 0 no, 1 yes
+ * and the user agrees. The choice is kept in the IDA registry: -1 not asked
+ * yet, 0 no, 1 each one when it is used
+ *
+ * The first question can also compress all of them at once. It is asked under
+ * a key of its own (`til_compression`), so those who answered the older
+ * question (`compress_tils`, without that choice) are asked again.
  */
 static void maybe_compress(const char* file) {
 	if (!is_raw_til(file)) return;
 
-	int choice = reg_read_int("compress_tils", -1, "REverb");
+	int choice = reg_read_int("til_compression", -1, "REverb");
 	if (choice < 0) {
 		if (batch) return; // unattended: nobody to ask
 
-		choice = ask_yn(ASKBTN_YES,
-			"HIDECANCEL\nREverb's type libraries are stored uncompressed "
+		const int b = ask_buttons("Compress all now", "Each when used",
+			"Don't compress", ASKBTN_NO,
+			"REverb's type libraries are stored uncompressed "
 			"(about 2 GB if you extracted all of them).\n\n"
-			"Compress each one in place the first time it is used? Its "
-			"contents do not change, it only gets about 8 times smaller.\n\n"
+			"Compress them in place? Their contents do not change, they only "
+			"get about 8 times smaller. All of them at once takes a few "
+			"minutes; one at a time, the first time each is used, takes a "
+			"second or two.\n\n"
 			"The answer is remembered.");
-		if (choice < 0) return;
 
-		reg_write_int("compress_tils", choice, "REverb");
+		choice = b == ASKBTN_CANCEL ? 0 : 1;
+		reg_write_int("til_compression", choice, "REverb");
+
+		if (b == ASKBTN_YES) {
+			compress_all();
+			return;
+		}
 	}
 
-	if (choice == 1) compress_til(file);
+	if (choice != 1) return;
+
+	uint64 before = 0, after = 0;
+	if (compress_til(file, &before, &after))
+		rv_log("compressed %s: %u KB -> %u KB", qbasename(file),
+			unsigned(before >> 10), unsigned(after >> 10));
 }
 
 size_t group_local_types(uint32 first, uint32 last, const char* folder) {
