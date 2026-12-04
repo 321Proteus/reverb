@@ -63,8 +63,7 @@ void add_matches(cli_completions_t* out, const word_t (&list)[N],
 }
 
 /// The command names: the syntax and what it does as the hint
-void add_commands(
-	cli_completions_t* out, const qstring& prefix, size_t max) {
+void add_commands(cli_completions_t* out, const qstring& prefix, size_t max) {
 	for (const cmd::command_t& c : cmd::COMMANDS) {
 		if (out->size() >= max) return;
 		if (qstrncmp(c.name, prefix.c_str(), prefix.length()) != 0) continue;
@@ -94,7 +93,8 @@ bool idaapi find_completions(
 		add_commands(out, prefix, max_results);
 
 	} else if (prev[0] == "signal") {
-		if (prev.size() == 1) add_matches(out, cmd::TARGETS, prefix, max_results);
+		if (prev.size() == 1)
+			add_matches(out, cmd::TARGETS, prefix, max_results);
 		if (prev.size() == 1 ||
 			(prev.size() == 2 && (prev[1] == "main" || prev[1] == "side")))
 			add_matches(out, cmd::SIGNALS, prefix, max_results);
@@ -102,7 +102,7 @@ bool idaapi find_completions(
 	} else if (prev.size() == 1) {
 		if (prev[0] == "help") add_commands(out, prefix, max_results);
 		else if (const cmd::command_t* c = cmd::find(prev[0].c_str());
-				 c != nullptr && c->words != nullptr)
+			c != nullptr && c->words != nullptr)
 			add_matches(out, c->words, c->word_count, prefix, max_results);
 	}
 
