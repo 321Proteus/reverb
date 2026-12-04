@@ -54,6 +54,14 @@ tar -xJf reverb-tils-<date>.tar.xz -C ~/.idapro/til
 
 Without them REverb still works, and logs that they are not installed. The library is picked by the detected version: the newest one that is not newer than it. A JUCE newer than every library gets the newest one, with a warning.
 
+The libraries ship uncompressed, about 2 GB, so that the archive compresses well. The first time one is used, REverb offers to compress them in place with IDA's own compression, which makes them about 8 times smaller without changing their contents:
+
+- **Compress all of them now** compresses every installed library, in a wait box that shows the progress. It takes a few minutes. The choice is remembered: libraries extracted later, from a newer archive, are all compressed when the first of them is used. Cancel stops it without stopping the analysis, and it goes on from there next time.
+- **Compress only this one** compresses the library being loaded, which takes a second or two. The question comes back for the next uncompressed one.
+- **Don't compress** leaves them as they are, and is remembered.
+
+Cancel in the question itself answers nothing; it is asked again next time.
+
 ### C++ class recovery
 
 RTTI classes are matched with their vtables. Their methods, constructors and destructors are named, and virtual calls are resolved where the object's class is known. The plugin object gets its framework or SDK class, so calls through it decompile as method calls.
