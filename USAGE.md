@@ -92,10 +92,9 @@ The minihost's log shows up in IDA's Output window. The *Debugger > REverb minih
 | Run blocks... | Runs a number of blocks, then pauses |
 | Next step | With "Step through phases" on, goes on to the next lifecycle phase, so you can set breakpoints between them |
 | Info | Prints the plugin and engine state |
-| Show / Close plugin GUI | Opens the plugin's editor, or closes it |
+| Show plugin GUI | Opens the plugin's editor if closed |
 | Mute audio | Mutes the audio output, or unmutes it |
 | List parameters | Prints the plugin's parameters |
-| Send command... | Sends any command below |
 | Controller | Opens or closes [the controller](#the-controller) |
 | Settings... | What the minihost is started with, in three tabs: General: the format, sample rate (0 for the audio device's), block size, whether the GUI opens and the audio plays, and a state to load. Host identity: who the host says it is (see [Host identity](#host-identity)). Remote target: the paths on the target and the channel port |
 

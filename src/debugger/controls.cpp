@@ -69,32 +69,6 @@ struct blocks_ah_t : public command_ah_t {
 	}
 };
 
-// Any command, typed in
-struct typed_ah_t : public command_ah_t {
-	typed_ah_t() : command_ah_t(nullptr) {}
-
-	int idaapi activate(action_activation_ctx_t*) override {
-		static qstring last = "info";
-		qstring cmd = last;
-
-		if (!ask_str(&cmd, HIST_CMD,
-				"Minihost command (info, play, pause, blocks N, gui, mute, "
-				"volume dB, signal [side] sine:1000:440:-12, note C4, loop N, "
-				"endloop, quit)"))
-			return 0;
-
-		cmd.trim2();
-		if (cmd.empty()) return 0;
-
-		last = cmd;
-		rv_host_echo("%s", cmd.c_str());
-		if (!send_command(cmd.c_str()))
-			rv_log("reverb-minihost is not connected");
-
-		return 0;
-	}
-};
-
 // The host identity fields: their IDs, and what they show when unset
 constexpr int IDENTITY_FIELD = 100; ///< + spoof::Field
 
@@ -279,9 +253,8 @@ struct settings_ah_t : public action_handler_t {
 
 command_ah_t g_params("params"), g_next("next"), g_play("play"),
 	g_pause("pause"), g_info("info"), g_quit("quit"), g_gui("gui"),
-	g_gui_close("gui close"), g_mute("mute toggle");
+	g_mute("mute toggle");
 blocks_ah_t g_blocks;
-typed_ah_t g_typed;
 settings_ah_t g_settings;
 controller_ah_t g_controller;
 
@@ -317,12 +290,8 @@ control_t g_controls[] = {
 		RV_MH_PIANO_SVG, true, false, -1 },
 	{ "reverb:mh_quit", "Quit", "Unload the plugin and end the minihost",
 		&g_quit, RV_MH_QUIT_SVG, true, true, -1 },
-	{ "reverb:mh_gui_close", "Close plugin GUI", "Close the plugin's editor",
-		&g_gui_close, nullptr, false, true, -1 },
 	{ "reverb:mh_params", "List parameters", "Print the plugin's parameters",
 		&g_params, nullptr, false, true, -1 },
-	{ "reverb:mh_command", "Send command...", "Send a typed command", &g_typed,
-		nullptr, false, true, -1 },
 	{ "reverb:mh_settings", "Settings...", "What the minihost is started with",
 		&g_settings, RV_MH_SETTINGS_SVG, true, false, -1 },
 };
