@@ -39,13 +39,29 @@ progress_t::progress_t(const char* text, size_t total)
 	}
 }
 
+progress_t::progress_t(const char* text, size_t total, own_t)
+	: text_(text), total_(total), own_(true) {
+	start_ = get_nsec_stamp();
+	if (batch) return;
+
+	last_ = get_nsec_stamp();
+	show_wait_box("REverb: %s", text_.c_str());
+}
+
 progress_t::~progress_t() {
 	const uint64 took = get_nsec_stamp() - start_;
 	if (took >= 1'000'000'000)
 		rv_log("Timing: %s took %.1f s (%u steps)", text_.c_str(),
 			double(took) / 1e9, unsigned(done_));
 
-	if (batch || g_top != this) return;
+	if (batch) return;
+	if (own_) {
+		if (own_cancelled_) clr_cancelled();
+		hide_wait_box();
+		return;
+	}
+
+	if (g_top != this) return;
 
 	g_top = parent_;
 	if (parent_ != nullptr) parent_->show();
@@ -66,7 +82,7 @@ void progress_t::show() {
 bool progress_t::step(size_t n) {
 	done_ += n;
 	if (batch) return true;
-	if (g_cancelled) return false;
+	if (own_ ? own_cancelled_ : g_cancelled) return false;
 
 	const uint64 now = get_nsec_stamp();
 	if (now - last_ < REFRESH_NS) return true;
@@ -74,6 +90,12 @@ bool progress_t::step(size_t n) {
 
 	show();
 	if (user_cancelled()) {
+		if (own_) {
+			own_cancelled_ = true;
+			rv_log("Cancelled: %s", text_.c_str());
+			return false;
+		}
+
 		g_cancelled = true;
 		rv_log("Analysis cancelled during: %s", text_.c_str());
 		return false;
