@@ -24,6 +24,9 @@ typedef struct {
 	size_t n_seeds; /**< The total number of taint seeds */
 	const taint::dir_spec_t* dirs; /**< Members holding output buffers */
 	size_t n_dirs;				   /**< The total number of output members */
+	/** Asks the user for what scan() needs, before the wait box opens, or
+	 * null */
+	void (*prepare)();
 } FormatModule;
 
 /**

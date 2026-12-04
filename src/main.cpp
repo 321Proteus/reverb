@@ -103,6 +103,12 @@ static void run_scan(rv::InterfaceSet is) {
 	rv::debug::clear_roles(); // noted again as the formats label
 	report_overview(is);
 
+	// what the formats ask the user for, while no wait box is open
+	is.for_each([](const rv::Interface iface) {
+		const rv::FormatModule* mod = rv::get_format_module(iface);
+		if (mod != nullptr && mod->prepare != nullptr) mod->prepare();
+	});
+
 	// the wait box for the whole analysis; the stages below name themselves
 	rv::ui::progress_t run("Analyzing the plugin");
 	auto stopped = [] { return rv::ui::progress_t::cancelled(); };
