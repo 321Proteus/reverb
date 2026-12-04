@@ -2,6 +2,8 @@ target_sources(reverb PRIVATE
     analysis.cpp
     analysis.hpp
     ctree.hpp
+    eval.cpp
+    eval.hpp
     sse.cpp
     sse.hpp
     returns.cpp
