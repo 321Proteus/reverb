@@ -12,6 +12,8 @@ target_sources(reverb PRIVATE
     instance.cpp
     instance.hpp
     lv2.hpp
+    ports.cpp
+    ports.hpp
     scan.cpp
     uris.hpp
 )

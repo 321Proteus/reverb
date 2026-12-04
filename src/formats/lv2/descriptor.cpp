@@ -1,5 +1,6 @@
 #include "descriptor.hpp"
 #include "features.hpp"
+#include "ports.hpp"
 
 #include "core/log.hpp"
 #include "db/func_iter.hpp"
@@ -253,6 +254,7 @@ qstring label_descriptor(const desc_t& d, bool unique) {
 		inst_type = prefix + "_instance";
 		label_instance(d.instance, inst_type.c_str());
 	}
+	if (streq(kind.type, PLUGIN.type)) label_ports(d, inst_type.c_str());
 
 	if (d.exts.fn == BADADDR) return inst_type;
 
