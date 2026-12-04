@@ -63,6 +63,19 @@ jobs:
             git clone --depth 1 \
               https://github.com/allthingsida/ida-cmake.git ./ida-sdk/ida-cmake
           fi
+          # The 9.4.0 release lost the Windows Qt import libraries in the move to
+          # CMake. The same version's SDK update (v9.4.0-sdk.1) has them again
+          # (https://community.hex-rays.com/t/778)
+          if [ "${{ matrix.os.name }}" = windows ] &&
+             [ ! -f ida-sdk/lib/x64_win_qt/Qt6Core.lib ]; then
+            git clone --depth 1 --branch "v${{ matrix.ida }}.0-sdk.1" \
+              --filter=blob:none \
+              --sparse https://github.com/HexRaysSA/ida-sdk ./ida-qt-libs
+            git -C ida-qt-libs sparse-checkout set src/lib/x64_win_qt
+            mkdir -p ida-sdk/lib
+            cp -r ida-qt-libs/src/lib/x64_win_qt ida-sdk/lib/
+            ls -l ida-sdk/lib/x64_win_qt
+          fi
 
       - name: Setup CMake
         uses: jwlawson/actions-setup-cmake@v2

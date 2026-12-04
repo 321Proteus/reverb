@@ -46,10 +46,20 @@ target_compile_definitions(reverb-qt PRIVATE QT_NAMESPACE=QT)
 if (APPLE)
     target_link_options(reverb-qt PRIVATE -undefined dynamic_lookup)
 elseif (WIN32)
-    if (CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|arm64|aarch64")
-        set(RV_QT_LIBS ${IDASDK}/lib/arm64_win_qt)
-    else()
-        set(RV_QT_LIBS ${IDASDK}/lib/x64_win_qt)
+    set(RV_QT_LIBS "" CACHE PATH
+        "IDA's Qt import libraries (Qt6Core.lib...), default: the SDK's")
+    if (NOT RV_QT_LIBS)
+        if (CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|arm64|aarch64")
+            set(RV_QT_LIBS ${IDASDK}/lib/arm64_win_qt)
+        else()
+            set(RV_QT_LIBS ${IDASDK}/lib/x64_win_qt)
+        endif()
+    endif()
+    if (NOT EXISTS ${RV_QT_LIBS}/Qt6Core.lib)
+        message(FATAL_ERROR "No Qt import libraries in ${RV_QT_LIBS} (the "
+            "9.4.0 SDK has none). Pass -DRV_QT_LIBS= the lib/x64_win_qt "
+            "directory of the v9.4.0-sdk.1 SDK, or leave "
+            "Qt6_DIR unset to build without the controller.")
     endif()
 
     target_link_libraries(reverb-qt PRIVATE
