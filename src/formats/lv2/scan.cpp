@@ -1,4 +1,5 @@
 #include "lv2.hpp"
+#include "bundle.hpp"
 #include "descriptor.hpp"
 #include "features.hpp"
 #include "handles.hpp"
@@ -144,8 +145,11 @@ void scan() {
 	s.plugins.erase(std::remove_if(s.plugins.begin(), s.plugins.end(), is_ui),
 		s.plugins.end());
 
+	read_bundle(s.plugins, s.uis);
 	s.valid = true;
 }
+
+void prepare() { prepare_bundle(); }
 
 static void label_entry(const entry_t& e, ea_t ea) {
 	if (ea == BADADDR || rv::ensure_func(ea) == nullptr) return;
@@ -221,6 +225,8 @@ void label() {
 	report::addr_row(DESCRIPTOR.name, s.desc);
 	report::addr_row(LIB_DESCRIPTOR.name, s.lib);
 	report::addr_row(UI_DESCRIPTOR.name, s.ui);
+
+	label_bundle();
 
 	if (s.lib_table != BADADDR) label_lib_table(s.lib_table);
 

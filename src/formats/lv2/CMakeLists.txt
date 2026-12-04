@@ -1,4 +1,6 @@
 target_sources(reverb PRIVATE
+    bundle.cpp
+    bundle.hpp
     descriptor.cpp
     descriptor.hpp
     extensions.cpp
