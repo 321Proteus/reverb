@@ -3,6 +3,8 @@ target_sources(reverb PRIVATE
     breakpoint.hpp
     channel.cpp
     channel.hpp
+    cli.cpp
+    cli.hpp
     controls.cpp
     controls.hpp
     launch.cpp
@@ -12,7 +14,7 @@ target_sources(reverb PRIVATE
 )
 
 # The minihost control icons
-foreach(ICON IN ITEMS play pause blocks step info quit settings)
+foreach(ICON IN ITEMS play pause blocks step info quit settings gui mute piano)
     string(TOUPPER "${ICON}" ICON_UPPER)
     rv_embed_header(
         ${CMAKE_SOURCE_DIR}/assets/minihost/${ICON}.svg

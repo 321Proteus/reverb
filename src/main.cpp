@@ -1,6 +1,6 @@
 #include "cxx/rtti/hierarchy.hpp"
-#include "ui/progress.hpp"
-#include "ui/signal_view.hpp"
+#include "ui/widgets/progress.hpp"
+#include "ui/views/signal_view.hpp"
 #include "core/log.hpp"
 #include "db/type_name.hpp"
 #include "formats/format.hpp"
@@ -23,8 +23,8 @@
 #include "db/til/til.hpp"
 #include "frameworks/til.hpp"
 #include "formats/vst2/vst2.hpp"
-#include "ui/panel.hpp"
-#include "ui/report.hpp"
+#include "ui/views/panel.hpp"
+#include "ui/views/report.hpp"
 #include "db/report.hpp"
 #include "debugger/breakpoint.hpp"
 #include "debugger/launch.hpp"
@@ -100,6 +100,7 @@ static void run_scan(rv::InterfaceSet is) {
 	if (is.empty()) return;
 
 	rv::report::clear();
+	rv::debug::clear_roles(); // noted again as the formats label
 	report_overview(is);
 
 	// the wait box for the whole analysis; the stages below name themselves
@@ -318,4 +319,4 @@ static bool idaapi run(size_t) {
 }
 
 plugin_t PLUGIN = { IDP_INTERFACE_VERSION, 0, init, term, run,
-	"REverb - the virtual instrument RE toolkit", "", "reverb", "" };
+	"REverb - the virtual instrument RE toolkit", "", "REverb", "" };

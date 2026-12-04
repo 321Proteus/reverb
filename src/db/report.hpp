@@ -4,7 +4,7 @@
  * @brief Persistence of the analysis report inside the IDB.
  */
 
-#include "ui/report.hpp"
+#include "ui/views/report.hpp"
 #include <vector>
 
 namespace rv {

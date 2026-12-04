@@ -8,8 +8,8 @@
 #include "iids.hpp"
 #include "classinfo/discover.hpp"
 #include "classinfo/writer.hpp"
-#include "ui/report.hpp"
-#include "ui/progress.hpp"
+#include "ui/views/report.hpp"
+#include "ui/widgets/progress.hpp"
 #include "vst3.hpp"
 #include <cstring>
 

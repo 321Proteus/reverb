@@ -8,6 +8,7 @@
  * They live as long as the host does: reference counts are ignored.
  */
 #include "host_abi.hpp"
+#include "minihost/host.hpp"
 #include <string>
 #include <vector>
 
@@ -44,8 +45,13 @@ struct HostChanges {
 
 /** @brief The context initialize() gets */
 extern IHostApplication g_host_app;
-/** @brief Edits the plugin reports, from its GUI or automation: logged */
+/**
+ * @brief Edits the plugin reports, from its GUI or automation: logged (see
+ * host::report_edit()), and the values queued in g_edit_queue
+ */
 extern IComponentHandler g_handler;
+/** @brief Where performEdit queues values for the processor's next block */
+extern host::ParamQueue* g_edit_queue;
 
 extern IEventList_vtbl g_events_vtbl;
 extern IBStream_vtbl g_stream_vtbl;

@@ -32,6 +32,27 @@ bool configure_minihost(InterfaceSet formats, bool keep = false);
  */
 bool reconfigure_minihost(bool keep = false);
 
+/**
+ * @brief The plugin's own directory (plugins/reverb/), where the minihost
+ * and the Qt module are
+ */
+bool plugin_dir(qstring* out);
+
+/**
+ * @brief The minihost's file name for a target running this database's kind
+ * of binary (reverb-minihost-macos, reverb-minihost.exe, ...)
+ */
+const char* target_host_name();
+
+/**
+ * @brief Checks the Executable path of the host identity settings: relative,
+ * staying under reverb/hosts
+ *
+ * @param out the path with '/' separators (".exe" added for a PE database)
+ * @param why what's wrong with it, when it isn't accepted
+ */
+bool spoof_relpath(const qstring& typed, qstring* out, qstring* why);
+
 /** @brief The hostable formats configure_minihost() last saw, best first */
 std::vector<Interface> hostable_formats();
 

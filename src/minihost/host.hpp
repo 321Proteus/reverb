@@ -1,7 +1,9 @@
 #pragma once
+#include "core/identity.hpp"
 #include "core/reverb.hpp"
 #include "platform.hpp"
 #include <cstdint>
+#include <string>
 #include <cstdio>
 #include <functional>
 #include <memory>
@@ -25,7 +27,18 @@ __attribute__((format(printf, 1, 2)))
 #endif
 void rv_host_log(const char* fmt, ...);
 
+/**
+ * @brief A machine-readable line for REverb, such as a clip's
+ * progress: sent as "@LINE" on the channel only. The plugin hands it to the
+ * controller instead of the log.
+ */
+void rv_host_status(const std::string& line);
+
 namespace rv::host {
+
+namespace gui {
+struct Parent;
+}
 
 /**
  * @brief How the user asked for the plugin to be loaded
@@ -62,10 +75,16 @@ struct Block {
 	uint32_t frames;
 	int64_t sample_pos; ///< Of the first frame, since processing started
 	double sample_rate;
-	double tempo;			///< BPM, in 4/4
-	const float* input;		///< @c frames samples of the test signal
+	double tempo; ///< BPM, in 4/4
+	/// The main input and the sidechain: left and right, @c frames samples
+	/// each (see Channels::fill)
+	const float* const* main_in;
+	const float* const* side_in;
 	const NoteEvent* notes; ///< Sorted by offset
 	size_t num_notes;
+	/// Left and right, @c frames samples each, zeroed: the host copies its
+	/// main output there (Channels::copy_to) for the speakers
+	float* const* output;
 
 	/// Position of the first frame in quarter notes
 	double ppq() const { return sample_pos / sample_rate * tempo / 60.0; }
@@ -79,11 +98,15 @@ public:
 	void resize(uint32_t channels, uint32_t frames);
 	uint32_t count() const { return uint32_t(ptrs_.size()); }
 	float** ptrs() { return ptrs_.data(); }
-	/// Copies @p src to every channel
-	void fill(const float* src, uint32_t frames);
+	/// Copies @p stereo to channels @p from to @p to (excluded): left, right,
+	/// left, ...
+	void fill(const float* const* stereo, uint32_t frames, uint32_t from = 0,
+		uint32_t to = UINT32_MAX);
 	void clear(uint32_t frames);
 	/// The largest magnitude of the first @p frames of every channel
 	float peak(uint32_t frames) const;
+	/// Copies the first two channels to @p stereo (a single one to both)
+	void copy_to(float* const* stereo, uint32_t frames) const;
 
 private:
 	std::vector<std::vector<float>> data_;
@@ -126,6 +149,48 @@ private:
 	std::mutex mutex_;
 	std::vector<Change> changes_;
 };
+
+/** @brief What the plugin reports about a parameter it changes */
+enum class Edit {
+	Begin,	///< A gesture starts (a knob is grabbed)
+	Change, ///< The value changed
+	End,	///< The gesture ends
+};
+
+/**
+ * @brief The plugin changed parameter @p id, usually from its editor. Safe on
+ * any thread: the main loop logs the edits (see log_edits() in params.hpp)
+ */
+void report_edit(Edit what, uint32_t id);
+
+/**
+ * @brief Host data presented to the plugin:
+ * VST2: vendor and product strings and vendor version
+ * VST3: IHostApplication::getName
+ * CLAP: name, vendor and version
+ * Set from the command line before the module loads (--host-name,
+ * --host-vendor, --host-version)
+ */
+struct HostIdentity {
+	std::string name = spoof::FIELDS[spoof::NAME].fallback;
+	std::string vendor = spoof::FIELDS[spoof::VENDOR].fallback;
+	std::string version = spoof::FIELDS[spoof::VERSION].fallback;
+	std::string executable; ///< Set at start (executable_path())
+
+	/// The member of @p f
+	std::string& operator[](spoof::Field f);
+	const std::string& operator[](spoof::Field f) const {
+		return const_cast<HostIdentity&>(*this)[f];
+	}
+
+	/// version as VST2 audioMasterGetVendorVersion: 12.1.5 -> 12150
+	int32_t vst2_version() const;
+	/// Whether any differs from the minihost's own
+	bool spoofed() const;
+};
+
+/// The one HostIdentity
+HostIdentity& identity();
 
 /// True on the thread that runs main() (see mark_main_thread)
 bool on_main_thread();
@@ -181,6 +246,40 @@ public:
 	virtual bool save_state(std::vector<uint8_t>* out) { return false; }
 	/// Hands @p data to the plugin as its state
 	virtual bool load_state(const std::vector<uint8_t>& data) { return false; }
+
+	// The editor (GUI), on the main thread; see gui/editor.hpp
+
+	/// True if the plugin has an editor to open
+	virtual bool has_editor() const { return false; }
+	/**
+	 * @brief Creates the editor inside @p parent, at its scale where sizes
+	 * are in pixels (Windows)
+	 * @param[out] width, height its size, when it tells
+	 * @return false (after logging why) if it didn't open
+	 */
+	virtual bool open_editor(
+		const gui::Parent& parent, int* width, int* height) {
+		return false;
+	}
+	/// Undoes open_editor()
+	virtual void close_editor() {}
+	/**
+	 * @brief The editor's window moved to a screen of another scale
+	 * @param[out] width, height the new size
+	 * @return true if the new size is set
+	 */
+	virtual bool set_editor_scale(double scale, int* width, int* height) {
+		return false;
+	}
+
+	/**
+	 * @brief The crash command: asks the plugin for a text through a null
+	 * pointer, as a buggy host would, so it crashes in its own code. Logs
+	 * the call first.
+	 * @return false if there was nothing to call; true if the call returned
+	 * (the plugin checked the pointer)
+	 */
+	virtual bool crash() { return false; }
 
 	/// Undoes load(), also after a partial one
 	virtual void unload() = 0;

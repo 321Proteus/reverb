@@ -8,10 +8,11 @@
 #include "db/segments.hpp"
 #include "db/names.hpp"
 #include "db/read.hpp"
+#include "debugger/breakpoint.hpp"
 #include "decomp/analysis.hpp"
 #include "decomp/fields.hpp"
 #include "decomp/stores.hpp"
-#include "ui/report.hpp"
+#include "ui/views/report.hpp"
 #include "vst2.hpp"
 #include <algorithm>
 #include <cstring>
@@ -303,6 +304,7 @@ void apply_aeffect(const std::vector<aeffect_field_t>& fields,
 		// Never clobber real symbols (debug info, exports, user renames)
 		qstring nm;
 		nm.sprnt("vst2_%s%s", f.name.c_str(), suffix.c_str());
+		debug::note_role(ea, nm.c_str());
 
 		if (has_user_name(get_flags(ea))) {
 			qstring cur;
@@ -391,7 +393,8 @@ void apply_aeffect(const std::vector<aeffect_field_t>& fields,
 
 		auto it = h.fields.find(f.name);
 		if (it != h.fields.end() && it->second.v.t == val_t::ADDR)
-			report::addr_row(f.name, it->second.v.ea);
+			report::slot_row(f.name, it->second.v.ea,
+				qstring("vst2_") + f.name.c_str() + suffix);
 	}
 }
 

@@ -10,6 +10,7 @@
  */
 // channel.hpp first: winsock2.h must come before windows.h
 #include "channel.hpp"
+#include "cli.hpp"
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -28,29 +29,30 @@
 #include <loader.hpp>
 #include <nalt.hpp>
 #include <pro.h>
+#include <filesystem>
+#include <system_error>
 
 namespace rv::debug {
 
 // The minihost of each OS has a name of its own: the release puts them all
 // next to the plugin (see src/minihost/CMakeLists.txt)
-static const char kLinuxHost[] = "reverb-minihost-linux";
-static const char kMacHost[] = "reverb-minihost-macos";
-static const char kWindowsHost[] = "reverb-minihost.exe";
+static const char LINUX_HOST[] = "reverb-minihost-linux";
+static const char MAC_HOST[] = "reverb-minihost-macos";
+static const char WINDOWS_HOST[] = "reverb-minihost.exe";
 
 #if defined(_WIN32)
-static const char* const kHostName = kWindowsHost;
+static const char* const kHostName = WINDOWS_HOST;
 #elif defined(__APPLE__)
-static const char* const kHostName = kMacHost;
+static const char* const kHostName = MAC_HOST;
 #else
-static const char* const kHostName = kLinuxHost;
+static const char* const kHostName = LINUX_HOST;
 #endif
 
-// The minihost for a target running this database's kind of binary
-static const char* target_host_name() {
+const char* target_host_name() {
 	switch (inf_get_filetype()) {
-	case f_PE:	  return kWindowsHost;
-	case f_MACHO: return kMacHost;
-	default:	  return kLinuxHost;
+	case f_PE:	  return WINDOWS_HOST;
+	case f_MACHO: return MAC_HOST;
+	default:	  return LINUX_HOST;
 	}
 }
 
@@ -59,8 +61,7 @@ static const char* target_host_name() {
 static const Interface kHostable[] = { Interface::VST3, Interface::CLAP,
 	Interface::VST2 };
 
-// Directory of the module this code is in (the plugin's own path)
-static bool plugin_dir(qstring* out) {
+bool plugin_dir(qstring* out) {
 	char path[QMAXPATH] = {};
 #ifdef _WIN32
 	HMODULE h = nullptr;
@@ -126,8 +127,89 @@ static qstring dir_name(const qstring& path) {
 	return sep == qstring::npos ? qstring() : path.substr(0, sep);
 }
 
+// Named after it, or the spoofed executable REverb set last
 static bool is_minihost(const qstring& app) {
-	return base_name(app).find("reverb-minihost") != qstring::npos;
+	return base_name(app).find("reverb-minihost") != qstring::npos ||
+		   (!app.empty() && app == last_minihost_app());
+}
+
+// A spoofed executable (core/identity.hpp): the minihost started through a
+// link of another name, made under the hosts directory
+
+bool spoof_relpath(const qstring& typed, qstring* out, qstring* why) {
+	qstring p = typed;
+	p.trim2();
+	p.replace("\\", "/");
+	if (p.empty() || p[0] == '/' || p.find(':') != qstring::npos) {
+		*why = "a relative path is expected (it goes under reverb/hosts)";
+		return false;
+	}
+
+	qstring clean;
+	for (size_t at = 0; at <= p.length();) {
+		size_t end = p.find('/', at);
+		if (end == qstring::npos) end = p.length();
+		const qstring part = p.substr(at, end);
+		if (part == "..") {
+			*why = "\"..\" isn't allowed: the path stays under reverb/hosts";
+			return false;
+		}
+		if (!part.empty() && part != ".") {
+			if (!clean.empty()) clean += '/';
+			clean += part;
+		}
+		at = end + 1;
+	}
+	if (clean.empty()) {
+		*why = "a file name is expected";
+		return false;
+	}
+
+	// Windows starts only .exe files this way
+	if (inf_get_filetype() == f_PE &&
+		base_name(clean).find('.') == qstring::npos)
+		clean += ".exe";
+	*out = clean;
+	return true;
+}
+
+/// <user IDA directory>/reverb/hosts, where the local links go
+static qstring hosts_dir() {
+	char path[QMAXPATH];
+	qmakepath(
+		path, sizeof(path), get_user_idadir(), "reverb", "hosts", nullptr);
+	return path;
+}
+
+/**
+ * @brief Makes @p link start @p minihost: a hard link (macOS and Windows keep
+ * its path, Linux too as it isn't a symlink), or a copy across file systems.
+ * Made again each time, as a rebuilt minihost is a new file.
+ */
+static bool make_spoof_link(const qstring& minihost, const qstring& link) {
+	namespace fs = std::filesystem;
+	const fs::path from = fs::u8path(minihost.c_str());
+	const fs::path to = fs::u8path(link.c_str());
+	std::error_code ec;
+
+	fs::create_directories(to.parent_path(), ec);
+	if (fs::exists(to, ec)) {
+		if (fs::equivalent(from, to, ec)) return true; // the same file
+		if (!fs::remove(to, ec)) {
+			rv_log("Can't replace %s (%s): is it still running?", link.c_str(),
+				ec.message().c_str());
+			return false;
+		}
+	}
+
+	fs::create_hard_link(from, to, ec);
+	if (!ec) return true;
+	const std::string hard = ec.message();
+	fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+	if (!ec) return true;
+	rv_log("Can't link or copy the minihost to %s (%s; %s)", link.c_str(),
+		hard.c_str(), ec.message().c_str());
+	return false;
 }
 
 /** @brief The bundle (X.vst3, X.clap) @p path is inside, or @p path itself */
@@ -212,14 +294,18 @@ static qstring settings_args(const host_settings_t& s, Interface format) {
 		a.cat_sprnt(" --rate %d", s.sample_rate);
 	if (s.block_size != def.block_size)
 		a.cat_sprnt(" --block %d", s.block_size);
-	if (s.signal != def.signal) a.cat_sprnt(" --signal %s", s.signal.c_str());
-	if (!s.notes) a += " --no-notes";
 	if (s.paused) a += " --paused";
 	if (s.step) a += " --step";
 	if (!s.realtime) a += " --fast";
 	if (!s.process) a += " --no-process";
+	if (!s.gui) a += " --no-gui";
+	if (!s.audio) a += " --no-audio";
 	if (!s.state_file.empty())
 		a.cat_sprnt(" --state \"%s\"", s.state_file.c_str());
+	for (int f = 0; f < spoof::COUNT; f++)
+		if (spoof::FIELDS[f].flag != nullptr && !s.identity[f].empty())
+			a.cat_sprnt(
+				" %s \"%s\"", spoof::FIELDS[f].flag, s.identity[f].c_str());
 	if (!s.extra.empty()) a.cat_sprnt(" %s", s.extra.c_str());
 
 	return a;
@@ -293,14 +379,42 @@ bool configure_minihost(InterfaceSet formats, bool keep_typed) {
 		}
 
 		// Everything is the target's: the paths, and the channel's end
-		const qstring host = settings.remote_minihost.empty()
-								 ? default_remote_minihost(remote_plugin)
-								 : settings.remote_minihost;
+		const qstring minihost = settings.remote_minihost.empty()
+									 ? default_remote_minihost(remote_plugin)
+									 : settings.remote_minihost;
+
+		// A spoofed executable: the link must be made there, by hand
+		qstring host = minihost, link_cmd;
+		const qstring& exe = settings.identity[spoof::EXECUTABLE];
+		qstring rel, why;
+		if (!exe.empty() && !spoof_relpath(exe, &rel, &why))
+			rv_log("Executable path \"%s\" not used: %s", exe.c_str(),
+				why.c_str());
+
+		else if (!exe.empty()) {
+			const bool windows = inf_get_filetype() == f_PE;
+			if (windows) rel.replace("/", "\\");
+
+			const char sep = windows ? '\\' : '/';
+			host = dir_name(minihost);
+			if (!host.empty()) host += sep;
+
+			host.cat_sprnt("hosts%c%s", sep, rel.c_str());
+			if (windows) {
+				link_cmd.sprnt("mkdir \"%s\" & mklink /H \"%s\" \"%s\"",
+					dir_name(host).c_str(), host.c_str(), minihost.c_str());
+			} else {
+				link_cmd.sprnt("mkdir -p \"%s\" && ln -f \"%s\" \"%s\"",
+					dir_name(host).c_str(), minihost.c_str(), host.c_str());
+			}
+		}
+
 		set_log_file(qstring());
 		qstring args;
 		args.sprnt("--listen %d --token %s %s \"%s\"", settings.remote_port,
 			channel_token().c_str(), settings_args(settings, pick).c_str(),
 			remote_plugin.c_str());
+
 		const qstring sdir = dir_name(remote_plugin);
 
 		if (apply_options(host, args, sdir)) {
@@ -309,10 +423,16 @@ bool configure_minihost(InterfaceSet formats, bool keep_typed) {
 				args.c_str(), target.c_str());
 			rv_log("The target requires the reverb-minihost executable at %s "
 				   "and %s at %s",
-				host.c_str(), base_name(plugin).c_str(),
+				minihost.c_str(), base_name(plugin).c_str(),
 				dir_name(plugin).c_str());
+			if (!link_cmd.empty())
+				rv_log("It runs as %s: on the target, make it (again after "
+					   "updating the minihost) with\n  %s",
+					host.c_str(), link_cmd.c_str());
 		}
 		g_set = { host, args, sdir };
+		set_last_minihost_app(host);
+
 		return true;
 	}
 
@@ -322,6 +442,25 @@ bool configure_minihost(InterfaceSet formats, bool keep_typed) {
 			   "the debugger options are unchanged",
 			kHostName);
 		return false;
+	}
+
+	// A spoofed executable link
+	if (const qstring& exe = settings.identity[spoof::EXECUTABLE];
+		!exe.empty()) {
+		qstring rel, why;
+		if (!spoof_relpath(exe, &rel, &why))
+			rv_log("Executable path \"%s\" not used: %s", exe.c_str(),
+				why.c_str());
+		else {
+			char link[QMAXPATH];
+			qmakepath(
+				link, sizeof(link), hosts_dir().c_str(), rel.c_str(), nullptr);
+#ifdef _WIN32
+			for (char* c = link; *c != '\0'; c++)
+				if (*c == '/') *c = '\\';
+#endif
+			if (make_spoof_link(host, link)) host = link;
+		}
 	}
 
 	// The channel, or the log file when the plugin couldn't listen
@@ -342,6 +481,7 @@ bool configure_minihost(InterfaceSet formats, bool keep_typed) {
 	if (apply_options(host, args, sdir))
 		rv_log("Debugger set to run %s %s", host.c_str(), args.c_str());
 	g_set = { host, args, sdir };
+	set_last_minihost_app(host);
 	return true;
 }
 
@@ -543,6 +683,7 @@ void init() {
 }
 
 void term() {
+	show_cli(false);
 	term_controls();
 	end_start_watch();
 	unhook_from_notification_point(HT_DBG, dbg_cb);

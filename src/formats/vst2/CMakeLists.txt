@@ -8,4 +8,7 @@ target_sources(reverb PRIVATE
     vst2.hpp
 )
 
-rv_host_sources(host.cpp host_abi.hpp)
+target_sources(reverb-minihost PRIVATE
+    host.cpp
+    host_abi.hpp
+)

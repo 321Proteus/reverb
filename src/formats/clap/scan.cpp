@@ -11,7 +11,7 @@
 #include "decomp/analysis.hpp"
 #include "decomp/returns.hpp"
 #include "db/members.hpp"
-#include "ui/report.hpp"
+#include "ui/views/report.hpp"
 #include <bytes.hpp>
 #include <cstddef>
 #include <name.hpp>
@@ -93,7 +93,8 @@ void scan() {
 
 	report::heading("CLAP entry", ea);
 	for (const char* m : { "init", "deinit", "get_factory" })
-		report::addr_row(m, member_ptr(ea, tif, m));
+		report::slot_row(
+			m, member_ptr(ea, tif, m), qstring("clap_entry__") + m);
 
 	ea_t gf_ea = member_ptr(ea, tif, "get_factory");
 

@@ -26,4 +26,13 @@ target_sources(reverb PRIVATE
     vst3.hpp
 )
 
-rv_host_sources(host.cpp host_abi.hpp host_objects.cpp host_objects.hpp)
+target_sources(reverb-minihost PRIVATE
+    host.cpp
+    host_abi.hpp
+    host_objects.cpp
+    host_objects.hpp
+    host_view.cpp
+    host_view.hpp 
+    host_message.cpp
+    host_message.hpp
+)

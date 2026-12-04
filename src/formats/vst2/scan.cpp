@@ -2,13 +2,14 @@
  * @file scan.cpp
  * @brief VST2 scan.
  */
-#include "ui/progress.hpp"
+#include "ui/widgets/progress.hpp"
 #include "core/log.hpp"
 #include "opcode.hpp"
 #include "db/names.hpp"
 #include "decomp/analysis.hpp"
 #include "cxx/vtable.hpp"
 #include "aeffect.hpp"
+#include "debugger/breakpoint.hpp"
 #include "vst2.hpp"
 #include <auto.hpp>
 #include <funcs.hpp>
@@ -26,7 +27,7 @@
 #include <ua.hpp>
 #include "db/func_iter.hpp"
 #include "db/types.hpp"
-#include "ui/report.hpp"
+#include "ui/views/report.hpp"
 
 /**
  * @brief Calls @p data(ea) for every aligned occurrence of @p x in data, and
@@ -229,6 +230,7 @@ static void label_impls(const aeffect_hit_t& h, ea_t vtable, int64 object_off) {
 
 		qstring nm;
 		nm.sprnt("vst2_%s_impl", field.c_str());
+		debug::note_role(impl, nm.c_str());
 
 		if (!has_dummy_name(get_flags(impl))) {
 			get_ea_name(&nm, impl);

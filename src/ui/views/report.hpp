@@ -55,6 +55,12 @@ void child(const qstring& key, const qstring& value, ea_t ea = BADADDR);
  * renaming and demangling */
 void addr_row(const qstring& key, ea_t ea);
 
+/**
+ * @brief addr_row() for a function the scan identified: also records that it
+ * plays @p role (see debug::note_role()), so that its breakpoints find it by
+ * what the report says it is, whatever it's named
+ */
+void slot_row(const qstring& key, ea_t ea, const qstring& role);
 /** @return `name (ea)` for @p ea as it is named now (demangled, short form) */
 qstring addr_value(ea_t ea);
 

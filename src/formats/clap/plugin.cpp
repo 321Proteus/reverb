@@ -16,7 +16,7 @@
 #include "decomp/fields.hpp"
 #include "decomp/stores.hpp"
 #include "patterns/id_returns.hpp"
-#include "ui/report.hpp"
+#include "ui/views/report.hpp"
 #include <algorithm>
 #include <map>
 #include <name.hpp>
@@ -413,7 +413,9 @@ static void label_hit(
 	// Callbacks in member order, named by now
 	for (const udm_t& m : pt.udt) {
 		auto it = h.fns.find(m.name);
-		if (it != h.fns.end()) report::addr_row(m.name, it->second);
+		if (it != h.fns.end())
+			report::slot_row(
+				m.name, it->second, qstring(prefix) + "__" + m.name);
 	}
 }
 
@@ -454,7 +456,8 @@ void label_plugins(ea_t create_plugin_ea, const std::vector<desc_t>& descs) {
 
 		report::heading("CLAP instance");
 		report::row("clap_plugin_t", "(not found)");
-		report::addr_row("create_plugin", create_plugin_ea);
+		report::slot_row("create_plugin", create_plugin_ea,
+			"clap_plugin_factory__create_plugin");
 
 		return;
 	}

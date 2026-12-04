@@ -3,6 +3,7 @@
  * @brief The VST3 objects reverb-minihost implements, as raw vtables
  */
 #include "host_objects.hpp"
+#include "host_message.hpp"
 #include "minihost/host.hpp"
 #include <algorithm>
 #include <atomic>
@@ -25,19 +26,37 @@ tresult RV_PLUGIN_API host_qi(
 uint32 RV_PLUGIN_API host_ref(IHostApplication*) { return 1; }
 
 tresult RV_PLUGIN_API host_get_name(IHostApplication*, TChar* name) {
-	const char* n = "reverb-minihost";
-	int i = 0;
-	for (; n[i] && i < 127; ++i)
-		name[i] = (TChar)n[i];
-	name[i] = 0;
+	static std::atomic<bool> logged{ false };
+	if (!logged.exchange(true)) rv_host_log("IHostApplication::getName");
+	if (!name) return kResultFalse;
+
+	// UTF-8 to UTF-16, into a String128
+	const std::string& s = host::identity().name;
+	int n = 0;
+	for (size_t i = 0; i < s.size() && n < 126;) {
+		const unsigned char c = (unsigned char)s[i];
+		const int len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+		uint32_t cp = len == 1 ? c : c & (0x3F >> (len - 1));
+		for (int k = 1; k < len && i + k < s.size(); k++)
+			cp = (cp << 6) | ((unsigned char)s[i + k] & 0x3F);
+		i += len;
+
+		if (cp >= 0x10000) {
+			cp -= 0x10000;
+			name[n++] = TChar(0xD800 + (cp >> 10));
+			name[n++] = TChar(0xDC00 + (cp & 0x3FF));
+		} else
+			name[n++] = TChar(cp);
+	}
+	name[n] = 0;
 
 	return kResultOk;
 }
 
+// Messages and attribute lists, for the component and controller to talk
 tresult RV_PLUGIN_API host_create_instance(
-	IHostApplication*, char*, char*, void** obj) {
-	*obj = nullptr;
-	return kNoInterface; // no IMessage / IAttributeList yet
+	IHostApplication*, char* cid, char* iid, void** obj) {
+	return create_host_object(cid, iid, obj);
 }
 
 IHostApplication_vtbl g_host_vtbl = { host_qi, host_ref, host_ref,
@@ -145,22 +164,30 @@ tresult RV_PLUGIN_API stream_tell(IBStream* self, int64* pos) {
 IBStream_vtbl g_stream_vtbl = { stream_qi, no_ref<IBStream>, no_ref<IBStream>,
 	stream_read, stream_write, stream_seek, stream_tell };
 
-// Edits the plugin reports (from its GUI or automation): logged
-std::atomic<int> g_edits_logged{ 0 };
+// Edits the plugin reports (from its GUI or automation)
+host::ParamQueue* g_edit_queue = nullptr;
 
 tresult RV_PLUGIN_API handler_qi(
 	IComponentHandler* self, const char* iid, void** obj) {
 	return query(self, iid, IID_IComponentHandler, obj);
 }
 
-tresult RV_PLUGIN_API handler_edit(IComponentHandler*, ParamID) {
+tresult RV_PLUGIN_API handler_begin(IComponentHandler*, ParamID id) {
+	host::report_edit(host::Edit::Begin, id);
 	return kResultOk;
 }
 
+// The controller has the value already: the processor gets it with the next
+// block, as a host passes automation on
 tresult RV_PLUGIN_API handler_perform(
 	IComponentHandler*, ParamID id, ParamValue v) {
-	if (g_edits_logged++ < 5)
-		rv_host_log("performEdit(#%u, %.4f) (logged the first 5 times)", id, v);
+	if (g_edit_queue != nullptr) g_edit_queue->push(id, v);
+	host::report_edit(host::Edit::Change, id);
+	return kResultOk;
+}
+
+tresult RV_PLUGIN_API handler_end(IComponentHandler*, ParamID id) {
+	host::report_edit(host::Edit::End, id);
 	return kResultOk;
 }
 
@@ -170,7 +197,7 @@ tresult RV_PLUGIN_API handler_restart(IComponentHandler*, int32 flags) {
 }
 
 IComponentHandler_vtbl g_handler_vtbl = { handler_qi, no_ref<IComponentHandler>,
-	no_ref<IComponentHandler>, handler_edit, handler_perform, handler_edit,
+	no_ref<IComponentHandler>, handler_begin, handler_perform, handler_end,
 	handler_restart };
 IComponentHandler g_handler = { &g_handler_vtbl };
 

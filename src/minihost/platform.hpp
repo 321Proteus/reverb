@@ -31,10 +31,18 @@ std::string bundle_root(const std::string& path);
 /**
  * @brief Pumps the main thread's event loop for ~ms milliseconds
  *
- * On MacOS, CFRunLoop is used instead of a normal sleep. Frameworks often
+ * Runs the editor window's events, and the timers and descriptors plugins
+ * register (see gui/gui.hpp). On macOS, CFRunLoop runs too: frameworks often
  * deliver main-thread work this way
  */
 void pump_main_thread(int ms);
+
+/**
+ * @brief The minihost's own executable as the OS reports it to plugins: on
+ * macOS and Windows the path it was started by (a link's), on Linux the
+ * resolved one (so a hard link, not a symlink)
+ */
+std::string executable_path();
 
 /** @brief CFBundleRef of a bundle directory (macOS), nullptr elsewhere */
 void* create_bundle_ref(const std::string& bundle_path);

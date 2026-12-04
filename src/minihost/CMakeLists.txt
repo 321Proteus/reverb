@@ -1,5 +1,7 @@
 add_executable(reverb-minihost
     main.cpp
+    crash.cpp
+    crash.hpp
     engine.cpp
     engine.hpp
     host.cpp
@@ -9,6 +11,13 @@ add_executable(reverb-minihost
     platform.cpp
     platform.hpp
 )
+
+if (APPLE)
+    enable_language(OBJCXX)
+endif()
+
+add_subdirectory(gui)   # the editor window and the main thread's event loop
+add_subdirectory(audio) # the output stream and the audio device
 
 target_compile_features(reverb-minihost PRIVATE cxx_std_17)
 target_include_directories(reverb-minihost PRIVATE

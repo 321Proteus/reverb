@@ -1,6 +1,6 @@
 #include "platform.hpp"
-#include <chrono>
-#include <thread>
+#include "gui/gui.hpp"
+#include <cstring>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -13,6 +13,9 @@
 
 #ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
+#include <mach-o/dyld.h>
+#elif !defined(_WIN32)
+#include <unistd.h>
 #endif
 
 namespace rv::host {
@@ -198,13 +201,7 @@ std::string bundle_root(const std::string& path) {
 	return is_dir(bundle) ? bundle : path;
 }
 
-void pump_main_thread(int ms) {
-#ifdef __APPLE__
-	CFRunLoopRunInMode(kCFRunLoopDefaultMode, ms / 1000.0, false);
-#else
-	std::this_thread::sleep_for(std::chrono::milliseconds(ms));
-#endif
-}
+void pump_main_thread(int ms) { gui::pump(ms); }
 
 void* create_bundle_ref(const std::string& bundle_path) {
 #ifdef __APPLE__
@@ -225,6 +222,27 @@ void release_bundle_ref(void* ref) {
 	if (ref != nullptr) CFRelease((CFTypeRef)ref);
 #else
 	(void)ref;
+#endif
+}
+
+std::string executable_path() {
+#if defined(_WIN32)
+	char buf[MAX_PATH * 4];
+	const DWORD n = GetModuleFileNameA(nullptr, buf, DWORD(sizeof(buf)));
+	return n > 0 && n < sizeof(buf) ? std::string(buf, n) : std::string();
+#elif defined(__APPLE__)
+	// As launched: a link keeps its own path (JUCE reads the same)
+	uint32_t size = 0;
+	_NSGetExecutablePath(nullptr, &size);
+	std::string buf(size, '\0');
+	if (_NSGetExecutablePath(buf.data(), &size) != 0) return std::string();
+	buf.resize(std::strlen(buf.c_str()));
+	return buf;
+#else
+	char buf[4096];
+	const ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf));
+	return n > 0 && size_t(n) < sizeof(buf) ? std::string(buf, size_t(n))
+											: std::string();
 #endif
 }
 

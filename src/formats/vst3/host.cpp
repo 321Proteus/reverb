@@ -6,7 +6,10 @@
  */
 #include "formats/host.hpp"
 #include "host_abi.hpp"
+#include "host_message.hpp"
 #include "host_objects.hpp"
+#include "host_view.hpp"
+#include "minihost/gui/gui.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -182,8 +185,9 @@ public:
 	}
 
 	float process(const host::Block& b) override {
-		for (Bus& bus : ins_)
-			bus.ch.fill(b.input, b.frames);
+		// Bus 0 is the main input, the rest sidechains
+		for (size_t i = 0; i < ins_.size(); i++)
+			ins_[i].ch.fill(i == 0 ? b.main_in : b.side_in, b.frames);
 		for (Bus& bus : outs_)
 			bus.ch.clear(b.frames);
 
@@ -240,6 +244,8 @@ public:
 			rv_host_log("process -> %d (only the first failure is logged)", r);
 			process_failed_ = true;
 		}
+
+		if (!outs_.empty()) outs_[0].ch.copy_to(b.output, b.frames);
 
 		float peak = 0.f;
 		for (const Bus& bus : outs_)
@@ -327,8 +333,82 @@ public:
 		return true;
 	}
 
+	bool has_editor() const override { return controller_ != nullptr; }
+
+	bool open_editor(
+		const host::gui::Parent& parent, int* width, int* height) override {
+		using host::gui::Api;
+		const char* type = parent.api == Api::Win32	  ? "HWND"
+						   : parent.api == Api::Cocoa ? "NSView"
+													  : "X11EmbedWindowID";
+
+		view_ = (IPlugView*)controller_->__vftable->createView(
+			controller_, "editor");
+		rv_host_log(
+			"IEditController::createView(\"editor\") -> %p", (void*)view_);
+		if (view_ == nullptr) return false;
+
+		IPlugView_vtbl* v = view_->__vftable;
+		rv_host_log("IPlugView vtable @ %p", (void*)v);
+		if (v->isPlatformTypeSupported(view_, type) != kResultTrue) {
+			rv_host_log("IPlugView: \"%s\" is not supported", type);
+			release_view();
+			return false;
+		}
+
+		// The frame first: the view may resize as it attaches
+		v->setFrame(view_, &g_frame);
+		if (parent.api == Api::Win32) set_content_scale(parent.scale);
+		const tresult r = v->attached(view_, parent.handle, type);
+		rv_host_log(
+			"IPlugView::attached(%p, \"%s\") -> %d", parent.handle, type, r);
+		if (r != kResultOk) {
+			release_view();
+			return false;
+		}
+		attached_ = true;
+
+		ViewRect rect = {};
+		if (v->getSize(view_, &rect) == kResultOk) {
+			*width = rect.right - rect.left;
+			*height = rect.bottom - rect.top;
+		}
+		rv_host_log("IPlugView::getSize -> %dx%d%s", *width, *height,
+			v->canResize(view_) == kResultTrue ? ", resizable" : "");
+		return true;
+	}
+
+	bool set_editor_scale(double scale, int*, int*) override {
+		// IPlugFrame::resizeView
+		if (view_ != nullptr) set_content_scale(scale);
+		return false;
+	}
+
+	bool crash() override {
+		if (controller_ == nullptr) {
+			rv_host_log("no edit controller to call");
+			return false;
+		}
+		IEditController_vtbl* v = controller_->__vftable;
+		ParameterInfo info = {};
+		const ParamID id =
+			v->getParameterInfo(controller_, 0, &info) == kResultOk ? info.id
+																	: 0;
+		rv_host_log(
+			"calling getParamStringByValue(%u, 0.5) with a null string", id);
+		v->getParamStringByValue(controller_, id, 0.5, nullptr);
+		return true;
+	}
+
+	void close_editor() override {
+		if (view_ == nullptr) return;
+		release_view();
+		rv_host_log("IPlugView removed and released");
+	}
+
 	void unload() override {
 		destroy_controller();
+		clear_run_loop();
 		if (processor_ != nullptr) {
 			processor_->__vftable->release(processor_);
 			processor_ = nullptr;
@@ -400,6 +480,7 @@ private:
 		}
 
 		IEditController_vtbl* v = controller_->__vftable;
+		g_edit_queue = &pending_; // before the handler: edits may come at once
 		v->setComponentHandler(controller_, &g_handler);
 
 		// The controller learns the component's state
@@ -410,6 +491,29 @@ private:
 			v->setComponentState(controller_, &m.base);
 		}
 		rv_host_log("%zu parameters ('params' lists them)", param_count());
+	}
+
+	// IPlugViewContentScaleSupport::setContentScaleFactor
+	void set_content_scale(double scale) {
+		void* obj = nullptr;
+		view_->__vftable->queryInterface(
+			view_, IID_IPlugViewContentScaleSupport.b, &obj);
+
+		if (obj == nullptr) {
+			rv_host_log("IPlugView: no IPlugViewContentScaleSupport (scale "
+						"%.2f not passed)",
+				scale);
+			return;
+		}
+
+		auto* cs = (IPlugViewContentScaleSupport*)obj;
+		const tresult r =
+			cs->__vftable->setContentScaleFactor(cs, float(scale));
+		rv_host_log("IPlugViewContentScaleSupport::setContentScaleFactor(%.2f) "
+					"-> %d",
+			scale, r);
+
+		cs->__vftable->release(cs);
 	}
 
 	// Component and controller talk through their connection points
@@ -424,24 +528,38 @@ private:
 			auto* ca = (IConnectionPoint*)a;
 			auto* cb = (IConnectionPoint*)b;
 
-			if (on) {
-				ca->__vftable->connect(ca, cb);
-				cb->__vftable->connect(cb, ca);
-			} else {
-				ca->__vftable->disconnect(ca, cb);
-				cb->__vftable->disconnect(cb, ca);
-			}
+			// Not to each other: through the host, which logs what they say
+			if (on) connect_through_host(ca, cb);
+			else
+				disconnect_through_host(ca, cb);
 			connected_ = on;
+		} else if (on) {
+			rv_host_log("no IConnectionPoint on the %s: they don't talk",
+				a	? "controller"
+				: b ? "component"
+					: "component or controller");
 		}
 
 		if (a) ((IConnectionPoint*)a)->__vftable->release((IConnectionPoint*)a);
 		if (b) ((IConnectionPoint*)b)->__vftable->release((IConnectionPoint*)b);
 	}
 
+	void release_view() {
+		IPlugView_vtbl* v = view_->__vftable;
+		if (attached_) v->removed(view_);
+
+		v->setFrame(view_, nullptr);
+		v->release(view_);
+		view_ = nullptr;
+		attached_ = false;
+	}
+
 	void destroy_controller() {
 		if (controller_ == nullptr) return;
+		if (view_ != nullptr) release_view();
 
 		controller_->__vftable->setComponentHandler(controller_, nullptr);
+		g_edit_queue = nullptr;
 		if (!shared_controller_) {
 			if (connected_) connect_points(false);
 			controller_->__vftable->terminate(controller_);
@@ -456,20 +574,27 @@ private:
 	std::vector<Bus> buses(BusDirection dir, uint32 frames) {
 		IComponent_vtbl* cv = component_->__vftable;
 		const int32 n = cv->getBusCount(component_, kAudio, dir);
+
 		std::vector<Bus> out(size_t(n > 0 ? n : 0));
 		std::vector<AudioBusBuffers>& bufs =
 			dir == kInput ? in_bufs_ : out_bufs_;
+
 		bufs.assign(out.size(), AudioBusBuffers{});
 
 		for (int32 i = 0; i < n; i++) {
 			BusInfo info = {};
 			cv->getBusInfo(component_, kAudio, dir, i, &info);
+
 			const int32 ch = info.channelCount > 0 ? info.channelCount : 0;
 			out[i].ch.resize(uint32(ch), frames);
-			if (i == 0) cv->activateBus(component_, kAudio, dir, 0, 1);
-			rv_host_log("  audio %s bus %d: %d channels%s",
-				dir == kInput ? "input" : "output", i, ch,
-				i == 0 ? " (activated)" : "");
+
+			// Sidechains are ignored unless active
+			const bool on = i == 0 || dir == kInput;
+			if (on) cv->activateBus(component_, kAudio, dir, i, 1);
+			rv_host_log("  audio %s bus %d \"%s\": %d channels, %s%s",
+				dir == kInput ? "input" : "output", i, utf8(info.name).c_str(),
+				ch, info.busType == 0 ? "main" : "aux", // kMain, kAux
+				on ? " (activated)" : "");
 		}
 		// The pointers after every resize, as the vector may move them
 		for (size_t i = 0; i < out.size(); i++)
@@ -489,6 +614,8 @@ private:
 	IEditController* controller_ = nullptr;
 	bool shared_controller_ = false;
 	bool connected_ = false;
+	IPlugView* view_ = nullptr;
+	bool attached_ = false;
 	bool events_in_ = false;
 	bool active_ = false;
 	bool process_failed_ = false;

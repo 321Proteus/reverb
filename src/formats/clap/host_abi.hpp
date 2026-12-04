@@ -106,7 +106,14 @@ enum : uint16_t {
 	CLAP_EVENT_NOTE_ON = 0,
 	CLAP_EVENT_NOTE_OFF = 1,
 	CLAP_EVENT_PARAM_VALUE = 5,
+	CLAP_EVENT_PARAM_GESTURE_BEGIN = 7,
+	CLAP_EVENT_PARAM_GESTURE_END = 8,
 	CLAP_EVENT_TRANSPORT = 9,
+};
+
+struct clap_event_param_gesture {
+	clap_event_header header;
+	uint32_t param_id;
 };
 
 struct clap_event_note {
@@ -243,6 +250,81 @@ struct clap_istream {
 struct clap_plugin_state {
 	bool (*save)(const clap_plugin* plugin, const clap_ostream* stream);
 	bool (*load)(const clap_plugin* plugin, const clap_istream* stream);
+};
+
+// The editor (GUI), and the timers and descriptors it runs on
+
+struct clap_window {
+	const char* api; ///< "cocoa", "x11", "win32"
+	union {
+		void* cocoa; ///< NSView*
+		unsigned long x11;
+		void* win32; ///< HWND
+		void* ptr;
+	};
+};
+
+struct clap_gui_resize_hints {
+	bool can_resize_horizontally;
+	bool can_resize_vertically;
+	bool preserve_aspect_ratio;
+	uint32_t aspect_ratio_width;
+	uint32_t aspect_ratio_height;
+};
+
+struct clap_plugin_gui {
+	bool (*is_api_supported)(
+		const clap_plugin* plugin, const char* api, bool is_floating);
+	bool (*get_preferred_api)(
+		const clap_plugin* plugin, const char** api, bool* is_floating);
+	bool (*create)(
+		const clap_plugin* plugin, const char* api, bool is_floating);
+	void (*destroy)(const clap_plugin* plugin);
+	bool (*set_scale)(const clap_plugin* plugin, double scale);
+	bool (*get_size)(
+		const clap_plugin* plugin, uint32_t* width, uint32_t* height);
+	bool (*can_resize)(const clap_plugin* plugin);
+	bool (*get_resize_hints)(
+		const clap_plugin* plugin, clap_gui_resize_hints* hints);
+	bool (*adjust_size)(
+		const clap_plugin* plugin, uint32_t* width, uint32_t* height);
+	bool (*set_size)(
+		const clap_plugin* plugin, uint32_t width, uint32_t height);
+	bool (*set_parent)(const clap_plugin* plugin, const clap_window* window);
+	bool (*set_transient)(const clap_plugin* plugin, const clap_window* window);
+	void (*suggest_title)(const clap_plugin* plugin, const char* title);
+	bool (*show)(const clap_plugin* plugin);
+	bool (*hide)(const clap_plugin* plugin);
+};
+
+struct clap_host_gui {
+	void (*resize_hints_changed)(const clap_host* host);
+	bool (*request_resize)(
+		const clap_host* host, uint32_t width, uint32_t height);
+	bool (*request_show)(const clap_host* host);
+	bool (*request_hide)(const clap_host* host);
+	void (*closed)(const clap_host* host, bool was_destroyed);
+};
+
+struct clap_plugin_timer_support {
+	void (*on_timer)(const clap_plugin* plugin, uint32_t timer_id);
+};
+
+struct clap_host_timer_support {
+	bool (*register_timer)(
+		const clap_host* host, uint32_t period_ms, uint32_t* timer_id);
+	bool (*unregister_timer)(const clap_host* host, uint32_t timer_id);
+};
+
+// The flags are the same bits as gui::kFdRead, kFdWrite and kFdError
+struct clap_plugin_posix_fd_support {
+	void (*on_fd)(const clap_plugin* plugin, int fd, uint32_t flags);
+};
+
+struct clap_host_posix_fd_support {
+	bool (*register_fd)(const clap_host* host, int fd, uint32_t flags);
+	bool (*modify_fd)(const clap_host* host, int fd, uint32_t flags);
+	bool (*unregister_fd)(const clap_host* host, int fd);
 };
 
 } // namespace rv::clap::abi

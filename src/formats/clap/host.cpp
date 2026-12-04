@@ -5,11 +5,15 @@
  */
 #include "formats/host.hpp"
 #include "host_abi.hpp"
+#include "minihost/gui/editor.hpp"
+#include "minihost/gui/gui.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -66,21 +70,21 @@ struct clap_host_thread_check {
 	[](const clap_host*) { return host::on_audio_thread(); } };
 
 std::atomic<bool> g_callback_requested{ false };
+std::atomic<bool> g_flush_requested{ false };
 
 // The plugin tells about its parameters and state: logged only
 struct clap_host_params {
 	void (*rescan)(const clap_host* host, uint32_t flags);
 	void (*clear)(const clap_host* host, uint32_t id, uint32_t flags);
 	void (*request_flush)(const clap_host* host);
-} const g_host_params = {
-	[](const clap_host*, uint32_t flags) {
-		rv_host_log("params.rescan(flags=%x)", flags);
-	},
+} const g_host_params = { [](const clap_host*, uint32_t flags) {
+							 rv_host_log("params.rescan(flags=%x)", flags);
+						 },
 	[](const clap_host*, uint32_t id, uint32_t flags) {
 		rv_host_log("params.clear(#%u, flags=%x)", id, flags);
 	},
-	[](const clap_host*) {} // flushed with the next block, or by set
-};
+	// The next block takes the changes; inactive, idle() flushes them
+	[](const clap_host*) { g_flush_requested = true; } };
 
 struct clap_host_state {
 	void (*mark_dirty)(const clap_host* host);
@@ -88,6 +92,97 @@ struct clap_host_state {
 	static std::atomic<int> n{ 0 };
 	if (n++ < 3) rv_host_log("state.mark_dirty (logged the first 3 times)");
 } };
+
+// The plugin the host's callbacks act for: one plugin per process
+const clap_plugin* g_plugin = nullptr;
+
+template <class Ext> const Ext* plugin_ext(const char* id) {
+	return g_plugin ? (const Ext*)g_plugin->get_extension(g_plugin, id)
+					: nullptr;
+}
+
+// The editor asks the host to resize or show its window
+const clap_host_gui g_host_gui = { [](const clap_host*) {
+									  rv_host_log("gui.resize_hints_changed");
+								  },
+	[](const clap_host*, uint32_t width, uint32_t height) {
+		rv_host_log("gui.request_resize(%ux%u)", width, height);
+		return host::on_main_thread() &&
+			   host::resize_editor_window(int(width), int(height));
+	},
+	[](const clap_host*) {
+		rv_host_log("gui.request_show: not supported");
+		return false;
+	},
+	[](const clap_host*) {
+		rv_host_log("gui.request_hide: not supported");
+		return false;
+	},
+	[](const clap_host*, bool destroyed) {
+		rv_host_log("gui.closed(was_destroyed=%d)", destroyed);
+	} };
+
+// Timers and descriptors run from the main loop (gui::pump): registered
+// from the main thread only, and dropped with the plugin
+std::vector<uint32_t> g_timers;
+std::vector<int> g_fds;
+
+bool register_timer(const clap_host*, uint32_t period_ms, uint32_t* id) {
+	auto* t = plugin_ext<clap_plugin_timer_support>(kTIMER_SUPPORTExt);
+	if (t == nullptr || t->on_timer == nullptr || !host::on_main_thread()) {
+		rv_host_log("timer_support.register_timer(%u ms): refused, %s",
+			period_ms,
+			t ? "not on the main thread" : "the plugin has no on_timer");
+		return false;
+	}
+
+	auto own = std::make_shared<uint32_t>(0);
+	*own = host::gui::add_timer(
+		period_ms, [t, own] { t->on_timer(g_plugin, *own); });
+	*id = *own;
+	g_timers.push_back(*id);
+	rv_host_log("timer_support.register_timer(%u ms) -> %u", period_ms, *id);
+	return true;
+}
+
+bool unregister_timer(const clap_host*, uint32_t id) {
+	auto it = std::find(g_timers.begin(), g_timers.end(), id);
+	if (it == g_timers.end() || !host::on_main_thread()) return false;
+	g_timers.erase(it);
+	rv_host_log("timer_support.unregister_timer(%u)", id);
+	return host::gui::remove_timer(id);
+}
+
+const clap_host_timer_support g_host_timer = { register_timer,
+	unregister_timer };
+
+#ifdef __linux__
+bool register_fd(const clap_host*, int fd, uint32_t flags) {
+	auto* f = plugin_ext<clap_plugin_posix_fd_support>(kPOSIX_FD_SUPPORTExt);
+	const bool ok =
+		f != nullptr && f->on_fd != nullptr && host::on_main_thread() &&
+		host::gui::watch_fd(fd, flags,
+			[f](int fd, uint32_t fl) { f->on_fd(g_plugin, fd, fl); });
+	if (ok) g_fds.push_back(fd);
+	rv_host_log("posix_fd_support.register_fd(%d, %x)%s", fd, flags,
+		ok ? "" : ": refused");
+	return ok;
+}
+
+bool modify_fd(const clap_host*, int fd, uint32_t flags) {
+	return host::on_main_thread() && host::gui::modify_fd(fd, flags);
+}
+
+bool unregister_fd(const clap_host*, int fd) {
+	if (!host::on_main_thread()) return false;
+	g_fds.erase(std::remove(g_fds.begin(), g_fds.end(), fd), g_fds.end());
+	rv_host_log("posix_fd_support.unregister_fd(%d)", fd);
+	return host::gui::unwatch_fd(fd);
+}
+
+const clap_host_posix_fd_support g_host_fd = { register_fd, modify_fd,
+	unregister_fd };
+#endif
 
 const void* host_get_extension(const clap_host*, const char* id) {
 	const void* ext = nullptr;
@@ -98,6 +193,23 @@ const void* host_get_extension(const clap_host*, const char* id) {
 		ext = &g_host_params;
 	else if (!std::strcmp(id, kSTATEExt))
 		ext = &g_host_state;
+	else if (!std::strcmp(id, kGUIExt))
+		ext = &g_host_gui;
+	else if (!std::strcmp(id, kTIMER_SUPPORTExt))
+		ext = &g_host_timer;
+#ifdef __linux__
+	else if (!std::strcmp(id, kPOSIX_FD_SUPPORTExt))
+		ext = &g_host_fd;
+#endif
+
+	// Some plugins ask again before each use: logged the first time
+	static std::mutex mutex;
+	static std::vector<std::string> seen;
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		if (std::find(seen.begin(), seen.end(), id) != seen.end()) return ext;
+		seen.push_back(id);
+	}
 
 	rv_host_log("host extension requested: %s (%s)%s", id, ext_name(id),
 		ext ? ", provided" : "");
@@ -108,8 +220,9 @@ void host_request_restart(const clap_host*) { rv_host_log("request_restart"); }
 void host_request_process(const clap_host*) { rv_host_log("request_process"); }
 void host_request_callback(const clap_host*) { g_callback_requested = true; }
 
-const clap_host_t g_host = { { 1, 2, 0 }, nullptr, "reverb-minihost", "REverb",
-	"", "0.1", host_get_extension, host_request_restart, host_request_process,
+// name, vendor and version are set from host::identity() at load
+clap_host_t g_host = { { 1, 2, 0 }, nullptr, "reverb-minihost", "REverb", "",
+	"0.1", host_get_extension, host_request_restart, host_request_process,
 	host_request_callback };
 
 class ClapHost final : public host::PluginHost {
@@ -117,6 +230,11 @@ public:
 	Interface format() const override { return Interface::CLAP; }
 
 	bool load(host::SharedLib& lib, const host::LoadOptions& opts) override {
+		const host::HostIdentity& id = host::identity();
+		g_host.name = id.name.c_str();
+		g_host.vendor = id.vendor.c_str();
+		g_host.version = id.version.c_str();
+
 		// clap_entry is a data symbol: the struct itself, not a function
 		entry_ = (const clap_plugin_entry*)lib.sym("clap_entry");
 		if (entry_ == nullptr) {
@@ -168,6 +286,7 @@ public:
 		rv_host_log("clap_plugin @ %p: init=%p process=%p",
 			(const void*)plugin_, (void*)plugin_->init,
 			(void*)plugin_->process);
+		g_plugin = plugin_; // the plugin may register timers in init
 
 		host::step("init");
 		bool ok = plugin_->init(plugin_);
@@ -185,8 +304,10 @@ public:
 		state_ = (const clap_plugin_state*)plugin_->get_extension(
 			plugin_, kSTATEExt);
 
-		rv_host_log("params: %s, state: %s", params_ ? "yes" : "no",
-			state_ ? "yes" : "no");
+		gui_ = (const clap_plugin_gui*)plugin_->get_extension(plugin_, kGUIExt);
+
+		rv_host_log("params: %s, state: %s, gui: %s", params_ ? "yes" : "no",
+			state_ ? "yes" : "no", gui_ ? "yes" : "no");
 		return true;
 	}
 
@@ -194,6 +315,10 @@ public:
 		if (plugin_ != nullptr && g_callback_requested.exchange(false) &&
 			plugin_->on_main_thread)
 			plugin_->on_main_thread(plugin_);
+
+		// Active, the plugin's edits come out of process() instead
+		if (g_flush_requested.exchange(false) && !active_ && params_ != nullptr)
+			flush({});
 	}
 
 	void describe() const override {
@@ -228,8 +353,9 @@ public:
 	}
 
 	float process(const host::Block& b) override {
-		for (host::Channels& ch : ins_)
-			ch.fill(b.input, b.frames);
+		// Port 0 is the main input, the rest sidechains
+		for (size_t i = 0; i < ins_.size(); i++)
+			ins_[i].fill(i == 0 ? b.main_in : b.side_in, b.frames);
 		for (host::Channels& ch : outs_)
 			ch.clear(b.frames);
 
@@ -302,6 +428,9 @@ public:
 			process_failed_ = true;
 		}
 
+		// The first port is the main one
+		if (!outs_.empty()) outs_[0].copy_to(b.output, b.frames);
+
 		float peak = 0.f;
 		for (const host::Channels& ch : outs_)
 			peak = std::max(peak, ch.peak(b.frames));
@@ -353,14 +482,7 @@ public:
 		}
 
 		clap_event_param_value e = param_event(id, plain);
-		const clap_event_header* h = &e.header;
-
-		EventList list = { &h, 1 };
-		const clap_input_events in = { &list, &events_size, &events_get };
-		const clap_output_events out = { this, &events_push };
-
-		params_->flush(plugin_, &in, &out);
-
+		flush({ &e.header });
 		return true;
 	}
 
@@ -408,6 +530,88 @@ public:
 		return ok;
 	}
 
+	bool has_editor() const override { return gui_ != nullptr; }
+
+	bool open_editor(
+		const host::gui::Parent& parent, int* width, int* height) override {
+		using host::gui::Api;
+		const char* api = parent.api == Api::Win32	 ? "win32"
+						  : parent.api == Api::Cocoa ? "cocoa"
+													 : "x11";
+
+		if (!gui_->is_api_supported(plugin_, api, false)) {
+			rv_host_log("gui.is_api_supported(\"%s\", embedded) -> false", api);
+			return false;
+		}
+
+		const bool created = gui_->create(plugin_, api, false);
+		rv_host_log("gui.create(\"%s\") -> %d", api, created);
+		if (!created) return false;
+
+		if (parent.api == Api::Win32) {
+			const bool scaled = gui_->set_scale(plugin_, parent.scale);
+			rv_host_log("gui.set_scale(%.2f) -> %d%s", parent.scale, scaled,
+				scaled ? "" : " (it scales itself)");
+		}
+
+		uint32_t w = 0, h = 0;
+		if (gui_->get_size(plugin_, &w, &h)) {
+			*width = int(w);
+			*height = int(h);
+		}
+
+		clap_window window = {};
+		window.api = api;
+		if (parent.api == Api::X11)
+			window.x11 = (unsigned long)(uintptr_t)parent.handle;
+		else
+			window.ptr = parent.handle;
+
+		const bool parented = gui_->set_parent(plugin_, &window);
+		rv_host_log("gui.set_parent(%p) -> %d, size %ux%u", parent.handle,
+			parented, w, h);
+		if (!parented) {
+			gui_->destroy(plugin_);
+			return false;
+		}
+
+		const bool shown = gui_->show(plugin_);
+		rv_host_log("gui.show -> %d", shown);
+		gui_open_ = true;
+		return true;
+	}
+
+	bool set_editor_scale(double scale, int* width, int* height) override {
+		if (!gui_open_) return false;
+
+		const bool scaled = gui_->set_scale(plugin_, scale);
+		rv_host_log("gui.set_scale(%.2f) -> %d", scale, scaled);
+
+		uint32_t w = 0, h = 0;
+		if (!gui_->get_size(plugin_, &w, &h) || w == 0 || h == 0) return false;
+
+		*width = int(w);
+		*height = int(h);
+		return true;
+	}
+
+	bool crash() override {
+		if (params_ == nullptr) {
+			rv_host_log("no params extension to call");
+			return false;
+		}
+		rv_host_log("calling params.get_info(0) with a null info");
+		params_->get_info(plugin_, 0, nullptr);
+		return true;
+	}
+
+	void close_editor() override {
+		if (!gui_open_) return;
+		gui_->destroy(plugin_);
+		gui_open_ = false;
+		rv_host_log("gui.destroy");
+	}
+
 	void deactivate() override {
 		if (active_) plugin_->deactivate(plugin_);
 		active_ = false;
@@ -418,6 +622,15 @@ public:
 			plugin_->destroy(plugin_);
 			plugin_ = nullptr;
 		}
+
+		// What the plugin left registered must not call into it
+		for (uint32_t id : g_timers)
+			host::gui::remove_timer(id);
+		for (int fd : g_fds)
+			host::gui::unwatch_fd(fd);
+		g_timers.clear();
+		g_fds.clear();
+		g_plugin = nullptr;
 		if (inited_ && entry_ != nullptr) entry_->deinit();
 		inited_ = false;
 	}
@@ -477,9 +690,37 @@ private:
 				return true;
 		return false;
 	}
+	// params.flush on the main thread, with @p events as its input
+	void flush(std::vector<const clap_event_header*> events) {
+		EventList list = { events.data(), uint32_t(events.size()) };
+		const clap_input_events in = { &list, &events_size, &events_get };
+		const clap_output_events out = { this, &events_push };
+		params_->flush(plugin_, &in, &out);
+	}
+
+	// What the plugin sends back: its edits are logged (host::report_edit),
+	// the rest (note ends, ...) dropped
 	static bool events_push(
-		const clap_output_events*, const clap_event_header*) {
-		return true; // parameter changes and note ends: dropped for now
+		const clap_output_events*, const clap_event_header* e) {
+		if (e == nullptr || e->space_id != CLAP_CORE_EVENT_SPACE_ID)
+			return true;
+
+		switch (e->type) {
+		case CLAP_EVENT_PARAM_VALUE:
+			host::report_edit(host::Edit::Change,
+				((const clap_event_param_value*)e)->param_id);
+			break;
+		case CLAP_EVENT_PARAM_GESTURE_BEGIN:
+			host::report_edit(host::Edit::Begin,
+				((const clap_event_param_gesture*)e)->param_id);
+			break;
+		case CLAP_EVENT_PARAM_GESTURE_END:
+			host::report_edit(host::Edit::End,
+				((const clap_event_param_gesture*)e)->param_id);
+			break;
+		default: break;
+		}
+		return true;
 	}
 
 	std::vector<host::Channels> ins_, outs_;
@@ -493,6 +734,8 @@ private:
 	std::vector<host::ParamQueue::Change> changes_;
 	const clap_plugin_params* params_ = nullptr;
 	const clap_plugin_state* state_ = nullptr;
+	const clap_plugin_gui* gui_ = nullptr;
+	bool gui_open_ = false;
 	bool note_in_ = false;
 	bool active_ = false;
 	bool process_failed_ = false;

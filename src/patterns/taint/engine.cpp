@@ -5,7 +5,7 @@
 #include "engine.hpp"
 #include "library.hpp"
 #include "core/log.hpp"
-#include "ui/progress.hpp"
+#include "ui/widgets/progress.hpp"
 #include "decomp/analysis.hpp"
 #include "decomp/ctree.hpp"
 #include <algorithm>

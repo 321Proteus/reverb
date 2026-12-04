@@ -11,7 +11,7 @@
 #include "vst3.hpp"
 #include "finders.hpp"
 #include "decomp/analysis.hpp"
-#include "ui/report.hpp"
+#include "ui/views/report.hpp"
 
 /**
  * @brief Whether the vtable at @p vt can be a factory: its RTTI has an

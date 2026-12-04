@@ -13,4 +13,7 @@ target_sources(reverb PRIVATE
     scan.cpp
 )
 
-rv_host_sources(host.cpp host_abi.hpp)
+target_sources(reverb-minihost PRIVATE
+    host.cpp
+    host_abi.hpp
+)

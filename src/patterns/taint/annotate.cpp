@@ -4,7 +4,7 @@
  */
 #include "annotate.hpp"
 #include "core/log.hpp"
-#include "ui/progress.hpp"
+#include "ui/widgets/progress.hpp"
 #include "db/comments.hpp"
 #include "decomp/analysis.hpp"
 #include <name.hpp>

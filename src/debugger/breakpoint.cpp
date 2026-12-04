@@ -2,10 +2,12 @@
 #include "core/log.hpp"
 #include "formats/format.hpp"
 #include "frameworks/framework.hpp"
-#include "ui/report.hpp"
+#include "ui/views/report.hpp"
 #include <dbg.hpp>
 #include <funcs.hpp>
 #include <name.hpp>
+#include <algorithm>
+#include <map>
 #include <pro.h>
 #include <vector>
 
@@ -58,6 +60,17 @@ static void func_names(ea_t ea, qstring* raw, qstring* dem) {
 	if (*dem == *raw) dem->clear();
 }
 
+static std::map<ea_t, std::vector<qstring>> g_roles;
+
+void note_role(ea_t ea, const char* role) {
+	if (ea == BADADDR || role == nullptr || *role == '\0') return;
+
+	std::vector<qstring>& v = g_roles[ea];
+	if (std::find(v.begin(), v.end(), role) == v.end()) v.push_back(role);
+}
+
+void clear_roles() { g_roles.clear(); }
+
 struct module_bpts_t {
 	qstring group; ///< Breakpoint folder, e.g. "/REverb/VST2"
 	qstring title; ///< "VST2"
@@ -68,7 +81,17 @@ struct module_bpts_t {
 struct hit_t {
 	ea_t ea;
 	const bpt_spec_t* spec;
+	qstring role;
 };
+
+/** The role of @p ea that @p pattern matches, or null */
+static const qstring* match_role(const char* pattern, ea_t ea) {
+	auto it = g_roles.find(ea);
+	if (it == g_roles.end()) return nullptr;
+	for (const qstring& r : it->second)
+		if (glob_match(pattern, r.c_str())) return &r;
+	return nullptr;
+}
 
 static std::vector<module_bpts_t> collect_modules(
 	InterfaceSet formats, Framework fw) {
@@ -99,7 +122,7 @@ static std::vector<hit_t> match_functions(const module_bpts_t& mod) {
 	while (mod.specs[nspecs].pattern != nullptr)
 		nspecs++;
 
-	std::vector<std::vector<ea_t>> per_spec(nspecs);
+	std::vector<std::vector<hit_t>> per_spec(nspecs);
 	qstring raw, dem;
 
 	for (size_t i = 0, n = get_func_qty(); i < n; i++) {
@@ -110,10 +133,14 @@ static std::vector<hit_t> match_functions(const module_bpts_t& mod) {
 
 		for (size_t s = 0; s < nspecs; s++) {
 			const char* p = mod.specs[s].pattern;
+			const qstring* role = match_role(p, f->start_ea);
 
-			if (glob_match(p, raw.c_str()) ||
+			if (role != nullptr || glob_match(p, raw.c_str()) ||
 				(!dem.empty() && glob_match(p, dem.c_str()))) {
-				per_spec[s].push_back(f->start_ea);
+
+				const bool shown = role != nullptr && *role != raw;
+				per_spec[s].push_back(
+					{ f->start_ea, &mod.specs[s], shown ? *role : qstring() });
 				break;
 			}
 		}
@@ -129,8 +156,8 @@ static std::vector<hit_t> match_functions(const module_bpts_t& mod) {
 			continue;
 		}
 
-		for (ea_t ea : per_spec[s])
-			hits.push_back({ ea, &mod.specs[s] });
+		for (const hit_t& h : per_spec[s])
+			hits.push_back(h);
 	}
 
 	return hits;
@@ -160,6 +187,8 @@ void add_breakpoints(InterfaceSet formats, Framework fw) {
 
 			if (exist_bpt(h.ea)) { // the user's, or an earlier scan's
 				row.value.sprnt("%a (existing)", h.ea);
+				if (!h.role.empty())
+					row.value.cat_sprnt(", as %s", h.role.c_str());
 				rows.push_back(row);
 				continue;
 			}
@@ -184,6 +213,7 @@ void add_breakpoints(InterfaceSet formats, Framework fw) {
 			if (h.spec->enabled) enabled++;
 
 			row.value.sprnt("%a (%s)", h.ea, h.spec->enabled ? "on" : "off");
+			if (!h.role.empty()) row.value.cat_sprnt(", as %s", h.role.c_str());
 			rows.push_back(row);
 		}
 

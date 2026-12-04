@@ -4,7 +4,7 @@
  * @file graph.hpp
  * @brief Graphs of the views stored in the database.
  */
-#include "ui/graph_view.hpp"
+#include "ui/widgets/graph_view.hpp"
 
 namespace rv {
 

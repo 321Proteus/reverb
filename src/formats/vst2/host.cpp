@@ -5,6 +5,8 @@
  */
 #include "formats/host.hpp"
 #include "host_abi.hpp"
+#include "minihost/gui/editor.hpp"
+#include "minihost/gui/gui.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -24,7 +26,8 @@ const char* const kEntrySymbols[] = { "VSTPluginMain", "main_macho", "main",
 
 // What the host can do, for audioMasterCanDo
 const char* const kHostCanDo[] = { "sendVstEvents", "sendVstMidiEvent",
-	"sendVstTimeInfo", "receiveVstEvents", "receiveVstMidiEvent", nullptr };
+	"sendVstTimeInfo", "receiveVstEvents", "receiveVstMidiEvent", "sizeWindow",
+	nullptr };
 
 // Host state the callback answers from: one plugin per process
 struct HostState {
@@ -42,8 +45,30 @@ bool should_log(VstInt32 opcode) {
 	return n < 3;
 }
 
+// Into a vendor or product string buffer: 64 bytes (kVstMaxVendorStrLen)
+void copy_string(void* ptr, const std::string& s) {
+	if (!ptr) return;
+	const size_t n = std::min<size_t>(s.size(), 63);
+	std::memcpy(ptr, s.data(), n);
+	((char*)ptr)[n] = 0;
+}
+
 VstIntPtr host_callback(AEffect*, VstInt32 opcode, VstInt32 index,
 	VstIntPtr value, void* ptr, float) {
+
+	// Edits, from the editor mostly: logged by name (host::report_edit)
+	switch (opcode) {
+	case audioMasterAutomate:
+		host::report_edit(host::Edit::Change, uint32_t(index));
+		return 0;
+	case audioMasterBeginEdit:
+		host::report_edit(host::Edit::Begin, uint32_t(index));
+		return 1;
+	case audioMasterEndEdit:
+		host::report_edit(host::Edit::End, uint32_t(index));
+		return 1;
+	default: break;
+	}
 
 	if (should_log(opcode)) {
 		if (opcode == audioMasterCanDo && ptr != nullptr)
@@ -64,14 +89,18 @@ VstIntPtr host_callback(AEffect*, VstInt32 opcode, VstInt32 index,
 									   : kVstProcessLevelUser;
 
 	case audioMasterGetVendorString:
-		if (ptr) std::strcpy((char*)ptr, "REverb");
+		copy_string(ptr, host::identity().vendor);
 		return 1;
 
 	case audioMasterGetProductString:
-		if (ptr) std::strcpy((char*)ptr, "reverb-minihost");
+		copy_string(ptr, host::identity().name);
 		return 1;
 
-	case audioMasterGetVendorVersion: return 1000;
+	case audioMasterGetVendorVersion: return host::identity().vst2_version();
+
+	case audioMasterSizeWindow:		  // index x value
+		if (!host::on_main_thread()) return 0;
+		return host::resize_editor_window(int(index), int(value)) ? 1 : 0;
 
 	case audioMasterCanDo:
 		for (const char* const* c = kHostCanDo; ptr && *c; c++)
@@ -118,6 +147,10 @@ public:
 		return true;
 	}
 
+	void idle() override {
+		if (editor_open_) dispatch(effEditIdle);
+	}
+
 	void describe() const override {
 		if (effect_ == nullptr) return;
 		char name[256] = {}, vendor[256] = {};
@@ -162,7 +195,9 @@ public:
 
 	float process(const host::Block& b) override {
 		update_time(b);
-		in_.fill(b.input, b.frames);
+		// The inputs past the first two are the sidechain
+		in_.fill(b.main_in, b.frames, 0, 2);
+		in_.fill(b.side_in, b.frames, 2);
 		out_.clear(b.frames);
 
 		if (midi_in_ && b.num_notes > 0) {
@@ -187,6 +222,7 @@ public:
 		else
 			effect_->process(
 				effect_, in_.ptrs(), out_.ptrs(), VstInt32(b.frames));
+		out_.copy_to(b.output, b.frames);
 		return out_.peak(b.frames);
 	}
 
@@ -273,6 +309,49 @@ public:
 		return true;
 	}
 
+	bool has_editor() const override {
+		return effect_ != nullptr && (effect_->flags & effFlagsHasEditor);
+	}
+
+	bool open_editor(
+		const host::gui::Parent& parent, int* width, int* height) override {
+		if (parent.api == host::gui::Api::Win32) send_scale(parent.scale);
+
+		// Asked before opening, as hosts do; many only know it after
+		editor_rect(width, height);
+
+		// Linux: the X11 Window id, and the Display* in value (as Ardour)
+		const VstIntPtr r =
+			dispatch(effEditOpen, 0, VstIntPtr(parent.display), parent.handle);
+		rv_host_log("effEditOpen(%p) -> %ld", parent.handle, (long)r);
+		editor_open_ = true; // its return value means little
+
+		editor_rect(width, height);
+		rv_host_log("effEditGetRect -> %dx%d", *width, *height);
+		return true;
+	}
+
+	bool set_editor_scale(double scale, int* width, int* height) override {
+		if (!editor_open_) return false;
+
+		send_scale(scale);
+		editor_rect(width, height);
+		return *width > 0 && *height > 0;
+	}
+
+	bool crash() override {
+		rv_host_log("calling effGetEffectName with a null buffer");
+		dispatch(effGetEffectName, 0, 0, nullptr);
+		return true;
+	}
+
+	void close_editor() override {
+		if (!editor_open_) return;
+		dispatch(effEditClose);
+		editor_open_ = false;
+		rv_host_log("effEditClose");
+	}
+
 	void deactivate() override { dispatch(effMainsChanged, 0, 0); }
 
 	void unload() override {
@@ -281,6 +360,24 @@ public:
 	}
 
 private:
+	// effVendorSpecific('PreS', 'AeCs', opt = scale): the PreSonus content
+	// scale ext, the only way (I've ever seen) to tell a VST2 editor the DPI
+	void send_scale(double scale) const {
+		const VstIntPtr r = dispatch(effVendorSpecific, 0x50726553 /* PreS */,
+			0x41654373 /* AeCs */, nullptr, float(scale));
+		rv_host_log(
+			"effVendorSpecific(PreS, AeCs, %.2f) -> %ld", scale, (long)r);
+	}
+
+	// The editor's size, when the plugin tells it
+	void editor_rect(int* width, int* height) const {
+		ERect* r = nullptr;
+		dispatch(effEditGetRect, 0, 0, &r);
+		if (r == nullptr || r->right <= r->left || r->bottom <= r->top) return;
+		*width = r->right - r->left;
+		*height = r->bottom - r->top;
+	}
+
 	VstIntPtr dispatch(VstInt32 op, VstInt32 index = 0, VstIntPtr value = 0,
 		void* ptr = nullptr, float opt = 0.f) const {
 		return effect_->dispatcher(effect_, op, index, value, ptr, opt);
@@ -305,6 +402,7 @@ private:
 	AEffect* effect_ = nullptr;
 	bool replacing_ = false;
 	bool midi_in_ = false;
+	bool editor_open_ = false;
 	host::Channels in_, out_;
 	VstMidiEvent midi_[kMaxEvents] = {};
 	VstEventsN events_ = {};

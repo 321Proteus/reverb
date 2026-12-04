@@ -2,7 +2,7 @@
 #include "db/read.hpp"
 #include "db/type_name.hpp"
 #include "layout.hpp"
-#include "ui/progress.hpp"
+#include "ui/widgets/progress.hpp"
 #include <algorithm>
 #include <allins.hpp>
 #include <funcs.hpp>
