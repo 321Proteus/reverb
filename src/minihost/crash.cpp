@@ -208,7 +208,7 @@ bool preferred_base(HMODULE m, const char* path, uintptr_t* out) {
 	return ok;
 }
 
-bool where_is(uintptr_t pc, Where* w) {
+bool where_is(uintptr_t pc, AddrLocation* w) {
 	HMODULE m = nullptr;
 	if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
 								GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -368,7 +368,7 @@ bool safe_read(uintptr_t addr, void* out, size_t size) {
 
 #else
 
-bool where_is(uintptr_t pc, Where* w) {
+bool where_is(uintptr_t pc, AddrLocation* w) {
 	Dl_info di;
 	link_map* map = nullptr;
 	if (!dladdr1((const void*)pc, &di, (void**)&map, RTLD_DL_LINKMAP) ||
