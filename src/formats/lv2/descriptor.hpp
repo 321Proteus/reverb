@@ -47,6 +47,9 @@ struct desc_t {
 */
 std::vector<desc_t> find_descriptors(ea_t getter, const desc_kind_t& kind);
 
+// The URI without its scheme, as an identifier
+qstring uri_ident(const qstring& uri);
+
 /*
 	Types and names the descriptor, its callbacks and extension tables, and
 	adds its report section. If unique is set to true, the descriptor is treated

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <pro.h>
+#include <typeinf.hpp>
 
 namespace rv::lv2 {
 
@@ -26,8 +27,11 @@ bool find_instance(ea_t inst, instance_t& out);
 	Creates the fixed-layout struct type_name of the allocated size (an
 	existing one is reused), types the returned local and the constructor's
 	first argument as a pointer to it. Then adds the feature pointers stored
-	into it as members (urid_map...). Adds report rows
+	into it as members (urid_map...). A UI instance also gets the
+	write_function and controller instantiate is given, write_function typed
+	as *write_fn. Adds report rows
 */
-void label_instance(const instance_t& in, const char* type_name);
+void label_instance(const instance_t& in, const char* type_name,
+	const tinfo_t* write_fn = nullptr);
 
 } // namespace rv::lv2

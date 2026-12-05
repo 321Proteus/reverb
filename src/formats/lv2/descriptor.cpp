@@ -191,8 +191,7 @@ std::vector<desc_t> find_descriptors(ea_t getter, const desc_kind_t& kind) {
 	return out;
 }
 
-// The URI without its scheme, as an identifier
-static qstring uri_ident(const qstring& uri) {
+qstring uri_ident(const qstring& uri) {
 	qstring s = uri;
 	for (const char* scheme : { "https://", "http://", "urn:" }) {
 		if (s.starts_with(scheme)) {
@@ -249,12 +248,18 @@ qstring label_descriptor(const desc_t& d, bool unique) {
 	}
 
 	label_features(member_ptr(d.ea, tif, "instantiate"), d.features);
+
+	const bool ui = streq(kind.type, UI.type);
+	const tinfo_t ports = port_enum(d);
+	type_port_index(d, ports);
+
 	qstring inst_type;
 	if (d.has_instance) {
 		inst_type = prefix + "_instance";
-		label_instance(d.instance, inst_type.c_str());
+		const tinfo_t write_fn = ui ? write_function_type(ports) : tinfo_t();
+		label_instance(d.instance, inst_type.c_str(), ui ? &write_fn : nullptr);
 	}
-	if (streq(kind.type, PLUGIN.type)) label_ports(d, inst_type.c_str());
+	if (!ui) label_ports(d, inst_type.c_str());
 
 	if (d.exts.fn == BADADDR) return inst_type;
 

@@ -3,6 +3,7 @@
 #include "core/log.hpp"
 #include "db/members.hpp"
 #include "db/read.hpp"
+#include "decomp/analysis.hpp"
 #include "decomp/eval.hpp"
 #include "formats/fn_table.hpp"
 #include "ui/views/report.hpp"
@@ -147,7 +148,8 @@ void add_seed(const desc_t& d, const char* inst_type, const tinfo_t& st,
 
 	for (const taint::seed_t& s : g_seeds.x.seeds)
 		if (s.func == run) {
-			rv_log("run at %a is shared, seeded for the first plugin only", run);
+			rv_log(
+				"run at %a is shared, seeded for the first plugin only", run);
 			return;
 		}
 
@@ -203,7 +205,8 @@ void add_seed(const desc_t& d, const char* inst_type, const tinfo_t& st,
 
 		udm_t u;
 		u.name = m.name;
-		if (!names.insert(u.name).second) u.name.cat_sprnt("_%llX", (uint64)m.off);
+		if (!names.insert(u.name).second)
+			u.name.cat_sprnt("_%llX", (uint64)m.off);
 		u.type = m.type;
 		u.offset = uint64(m.off) * 8;
 		u.size = uint64(ptr_size()) * 8;
@@ -225,10 +228,9 @@ void add_seed(const desc_t& d, const char* inst_type, const tinfo_t& st,
 		!shape.get_named_type(get_idati(), shape_name.c_str())) {
 		rv_log("Could not create %s", shape_name.c_str());
 		auto& ds = g_seeds.x.dirs;
-		ds.erase(std::remove_if(ds.begin(), ds.end(),
-					 [](const taint::dir_spec_t& d) {
-						 return d.owner == nullptr;
-					 }),
+		ds.erase(
+			std::remove_if(ds.begin(), ds.end(),
+				[](const taint::dir_spec_t& d) { return d.owner == nullptr; }),
 			ds.end());
 		return;
 	}
@@ -243,8 +245,8 @@ void add_seed(const desc_t& d, const char* inst_type, const tinfo_t& st,
 	spec.arg_type = owner;
 	spec.output = false;
 	spec.ptrsize = 0;
-	spec.reason = g_seeds.keep(qstring("LV2 run, the audio ports of ") +
-							   inst_type);
+	spec.reason =
+		g_seeds.keep(qstring("LV2 run, the audio ports of ") + inst_type);
 	g_seeds.specs.push_back(spec);
 
 	taint::seed_t s;
@@ -376,6 +378,91 @@ void label_ports(const desc_t& d, const char* inst_type) {
 
 	rv_log("connect_port at %a: %s", cp, sum.c_str());
 	mark_cfunc_dirty(cp);
+}
+
+// Plugins this binary has ports for
+static std::set<qstring> port_plugins() {
+	std::set<qstring> out;
+	for (const subject_t& s : bundle().subjects)
+		if (s.ours && !s.ports.empty()) out.insert(s.is_ui ? s.plugin : s.uri);
+	return out;
+}
+
+tinfo_t port_enum(const desc_t& d) {
+	const subject_t* subj = bundle_subject(d.uri);
+	if (subj == nullptr || subj->ports.empty()) return {};
+
+	const qstring plugin = subj->is_ui ? subj->plugin : subj->uri;
+	const bool alone = port_plugins().size() <= 1;
+	const qstring id = uri_ident(plugin);
+
+	const qstring name =
+		alone ? qstring("lv2_port") : qstring("lv2_port_") + id;
+	const qstring prefix =
+		alone ? qstring("PORT_") : qstring("PORT_") + id + "_";
+
+	enum_type_data_t etd(BTE_ALWAYS | BTE_UDEC);
+	etd.set_nbytes(4); // uint32_t
+	for (const port_t& p : subj->ports) {
+		edm_t m;
+		m.name = prefix + c_ident(p.symbol);
+		m.value = p.index;
+		qstring c;
+		c.sprnt("%s %s", kind_name(p.kind), dir_name(p.dir));
+		if (!p.name.empty()) c.cat_sprnt(" \"%s\"", p.name.c_str());
+		m.cmt = c;
+		etd.push_back(m);
+	}
+
+	tinfo_t t;
+	if (!t.create_enum(etd) ||
+		t.set_named_type(get_idati(), name.c_str(), NTF_REPLACE) != TERR_OK ||
+		!t.get_named_type(get_idati(), name.c_str())) {
+		rv_log("Could not create the port enum %s", name.c_str());
+		return {};
+	}
+
+	qstring v;
+	v.sprnt("%s, %u constants", name.c_str(), unsigned(subj->ports.size()));
+	report::row("port enum", v);
+	return t;
+}
+
+tinfo_t write_function_type(const tinfo_t& ports) {
+	tinfo_t base;
+	if (!base.get_named_type(nullptr, "LV2UI_Write_Function")) return {};
+
+	qstring en;
+	func_type_data_t fi;
+	if (ports.empty() || !ports.get_type_name(&en) ||
+		!base.get_pointed_object().get_func_details(&fi) || fi.size() < 2)
+		return base;
+
+	fi[1].type = ports; // port_index
+	tinfo_t fn, ptr;
+	const qstring name = en + "_write_fn";
+	if (!fn.create_func(fi) || !ptr.create_ptr(fn) ||
+		ptr.set_named_type(get_idati(), name.c_str(), NTF_REPLACE) != TERR_OK ||
+		!ptr.get_named_type(get_idati(), name.c_str())) {
+		rv_log("Could not create %s", name.c_str());
+		return base;
+	}
+	return ptr;
+}
+
+void type_port_index(const desc_t& d, const tinfo_t& ports) {
+	if (ports.empty()) return;
+
+	const bool ui = streq(d.kind->type, UI.type);
+	const char* member = ui ? "port_event" : "connect_port";
+	const ea_t fn = member_ptr(d.ea, d.kind->type, member);
+	if (fn == 0 || fn == BADADDR) return;
+
+	if (!rv::set_arg_type(fn, 1, ports)) {
+		rv_log("Could not type the port index of %s at %a", member, fn);
+		return;
+	}
+	mark_cfunc_dirty(fn);
 }
 
 const taint::extra_seeds_t* taint_seeds() {

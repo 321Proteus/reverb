@@ -265,9 +265,10 @@ static bool feature_ptr(const tinfo_t& t) {
 /*
 	The feature pointers instantiate stores into the instance, itself or in
 	the calls it passes both to (the constructor and the members' ones),
-	added to the struct as members named and typed like the locals
+	added to the struct as members named and typed like the locals. With
+	write_fn (a UI), also its write_function and controller arguments
 */
-static void label_fields(ea_t inst, tinfo_t& st) {
+static void label_fields(ea_t inst, tinfo_t& st, const tinfo_t* write_fn) {
 	cfuncptr_t cf = rv::decompile_at(inst, DECOMP_NO_WAIT | DECOMP_NO_CACHE);
 	loc_t l;
 	if (cf == nullptr || !rv::return_loc(cf, l) || l.off != 0) return;
@@ -281,6 +282,20 @@ static void label_fields(ea_t inst, tinfo_t& st) {
 	const lvars_t* lv = cf->get_lvars();
 	std::set<int64> done;
 
+	// LV2UI_Descriptor::instantiate(descriptor, plugin_uri, bundle_path,
+	// write_function, controller, widget, features)
+	struct arg_field_t {
+		const char* name;
+		tinfo_t type;
+	};
+	std::map<int, arg_field_t> args;
+	if (write_fn != nullptr && !write_fn->empty() && cf->argidx.size() > 4) {
+		args[cf->argidx[3]] = { "write_function", *write_fn };
+		tinfo_t c;
+		if (c.get_named_type(nullptr, "LV2UI_Controller"))
+			args[cf->argidx[4]] = { "controller", c };
+	}
+
 	for (const store_t& s : col.stores) {
 		if (s.loc.var != l.var || s.val.t != val_t::LOCAL ||
 			s.val.loc.off != 0 || s.size != ptr_size() ||
@@ -288,16 +303,18 @@ static void label_fields(ea_t inst, tinfo_t& st) {
 			continue;
 
 		const int v = s.val.loc.var;
-		if (v < 0 || size_t(v) >= lv->size() || !feature_ptr(lv->at(v).type()))
-			continue;
+		if (v < 0 || size_t(v) >= lv->size()) continue;
+
+		const auto arg = args.find(v);
+		if (arg == args.end() && !feature_ptr(lv->at(v).type())) continue;
 
 		udm_t cur;
 		cur.offset = uint64(s.loc.off) * 8;
 		if (st.find_udm(&cur, STRMEM_OFFSET) >= 0) continue; // kept
 
 		udm_t m;
-		m.name = lv->at(v).name;
-		m.type = lv->at(v).type();
+		m.name = arg != args.end() ? qstring(arg->second.name) : lv->at(v).name;
+		m.type = arg != args.end() ? arg->second.type : lv->at(v).type();
 		m.offset = uint64(s.loc.off) * 8;
 		m.size = uint64(ptr_size()) * 8;
 
@@ -319,7 +336,8 @@ static void label_fields(ea_t inst, tinfo_t& st) {
 	}
 }
 
-void label_instance(const instance_t& in, const char* type_name) {
+void label_instance(
+	const instance_t& in, const char* type_name, const tinfo_t* write_fn) {
 	tinfo_t st, ptr;
 	if (!instance_type(type_name, in.size, st)) return;
 	ptr.create_ptr(st);
@@ -353,7 +371,7 @@ void label_instance(const instance_t& in, const char* type_name) {
 	report::row("instance", v, in.site);
 	if (in.ctor != BADADDR) report::addr_row("constructor", in.ctor);
 
-	label_fields(in.inst, st);
+	label_fields(in.inst, st, write_fn);
 }
 
 } // namespace rv::lv2
