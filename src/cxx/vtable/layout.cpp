@@ -60,6 +60,9 @@ int slot_refs(ea_t func) {
 	return refs;
 }
 
+// Bytes of a statically linked, unnamed _purecall: handler call and abort
+static constexpr asize_t MAX_PURE_STUB = 0x40;
+
 /*
 	Slot target is __cxa_pure_virtual (Itanium) or _purecall (MSVC). Follows
 	one thunk hop, since imports are usually reached through a stub, and the
@@ -73,6 +76,10 @@ bool is_pure_virtual(ea_t target) {
 			return true;
 
 		func_t* f = get_func(target);
+		if (f != nullptr && f->start_ea == target &&
+			(f->flags & FUNC_NORET) != 0 && f->size() <= MAX_PURE_STUB)
+			return true;
+
 		if (f == nullptr || (f->flags & FUNC_THUNK) == 0) break;
 
 		ea_t fptr = BADADDR;
