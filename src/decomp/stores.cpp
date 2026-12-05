@@ -469,6 +469,14 @@ int idaapi store_collector_t::visit_expr(cexpr_t* e) {
 			else
 				sse_low.erase(var);
 
+			// e.g. v27 = _mm_loadh_ps(&v50)
+			val_t high;
+			if (lhs->type.get_size() == 16 &&
+				(high = high_qword(e->y)).t != val_t::UNKNOWN)
+				sse_high[var] = high;
+			else
+				sse_high.erase(var);
+
 			// v29 = 16 may be a member of a split stack struct
 			const size_t sz = lhs->type.get_size();
 			if (sz != BADSIZE && sz > 0 && sz <= 8 &&
