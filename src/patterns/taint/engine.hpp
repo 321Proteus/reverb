@@ -57,6 +57,7 @@ struct func_rec_t {
 	vtbl::class_set_t self; /**< What its `this` may be, from its callers */
 	int depth = 0;			/**< Calls from the nearest seed */
 	int runs = 0;			/**< Walks made */
+	qstring why;			/**< What queued the last walk */
 	bool queued = false;	/**< In the worklist */
 	bool walked = false;	/**< Decompiled and walked at least once */
 };

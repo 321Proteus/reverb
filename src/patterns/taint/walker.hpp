@@ -8,6 +8,7 @@
 #include "decomp/stores.hpp"
 #include <hexrays.hpp>
 #include <map>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -129,6 +130,7 @@ public:
 	 *
 	 * `p` and `p + k` point into the regions of `p`, `&local` and `&local.m`
 	 * into the frame (or into the local itself if it is no stack object).
+	 * `p + k` ends where the next `p + k'` passed to a call starts.
 	 */
 	bool pointee(cexpr_t* e, pointee_t& out) const;
 
@@ -166,6 +168,30 @@ private:
 	call_hook_t* hook_;
 	bool changed_ = false;
 	std::map<int64, int> stk_vars_; /**< Frame offset -> stack local */
+
+	/** Pointer local -> the (local, offset) it is always set to, built on
+	 * first use: `v15 = a1 + 932` */
+	mutable std::map<int, loc_t> derived_;
+	mutable bool derived_built_ = false;
+
+	/**
+	 * @brief @p l moved from a derived pointer to the local it points into:
+	 * `*v15` with `v15 = a1 + 932` is `*(a1 + 3728)`. An incremented one
+	 * (`++v15`) keeps its starting offset, inside the same buffer
+	 */
+	void underive(loc_t& l) const;
+
+	/** Local -> the offsets `local + k` (k > 0) passed to calls, built on
+	 * first use: where the member objects of an object lie */
+	mutable std::map<int, std::set<int64>> call_offs_;
+	mutable bool call_offs_built_ = false;
+
+	/**
+	 * @brief Bytes from `var + off` to the next larger `var + k` passed to a
+	 * call, INT64_MAX if none: `revbase(a1 + 232)` next to
+	 * `progenitor(a1 + 832)` ends at +832
+	 */
+	int64 sibling_bound(int var, int64 off) const;
 
 	/**
 	 * @brief The tainted pointer an lvalue is accessed through, its offset

@@ -142,7 +142,9 @@ bool taint_walker_t::region_of(cexpr_t* e, region_key_t& out) const {
 	e = strip_casts(e);
 	const bool through_ptr = e->op == cot_ptr || e->op == cot_memptr ||
 							 (e->op == cot_idx && !e->x->type.is_array());
-	if (!through_ptr && frame_var(cf, l.var)) frame_loc(cf, l);
+	if (through_ptr) underive(l);
+	else if (frame_var(cf, l.var))
+		frame_loc(cf, l);
 	out = { l.var, l.off };
 
 	return true;
@@ -413,6 +415,7 @@ bool taint_walker_t::pointee(cexpr_t* e, pointee_t& out) const {
 		}
 	} else {
 		if (!fold_addr(e, nullptr, l) || l.var < 0) return false;
+		underive(l);
 
 		// a local array decays to its own address
 		const lvar_t& v = cf->mba->vars[l.var];
@@ -422,9 +425,96 @@ bool taint_walker_t::pointee(cexpr_t* e, pointee_t& out) const {
 		}
 	}
 
+	// p + k, a member object of a heap object: not past the next one
+	if (bound == INT64_MAX && l.off > 0) bound = sibling_bound(l.var, l.off);
+
 	out.base = { l.var, l.off };
 	out.bound = bound;
 	return true;
+}
+
+void taint_walker_t::underive(loc_t& l) const {
+	if (!derived_built_) {
+		derived_built_ = true;
+
+		// v = base + k everywhere it is assigned, base not a stack object
+		struct finder_t : public ctree_visitor_t {
+			const cfunc_t* cf;
+			std::map<int, loc_t> seen;
+			std::set<int> mixed;
+			finder_t(const cfunc_t* f) : ctree_visitor_t(CV_FAST), cf(f) {}
+
+			int idaapi visit_expr(cexpr_t* e) override {
+				if (e->op != cot_asg) return 0;
+
+				const cexpr_t* lhs = strip_casts(e->x);
+				if (lhs->op != cot_var) return 0;
+
+				const int v = lhs->v.idx;
+
+				loc_t l;
+				if (!fold_addr(strip_casts(e->y), nullptr, l)) {
+					mixed.insert(v);
+					return 0;
+				}
+
+				if (l.var == v) return 0; // v = v + 4, an increment
+				if (l.var < 0 || frame_var(cf, l.var) || !lhs->type.is_ptr()) {
+					mixed.insert(v);
+					return 0;
+				}
+
+				auto [it, fresh] = seen.try_emplace(v, l);
+				if (!fresh &&
+					(it->second.var != l.var || it->second.off != l.off))
+					mixed.insert(v);
+				return 0;
+			}
+		} f(cf);
+		f.apply_to(&cf->body, nullptr);
+
+		for (const auto& [v, l] : f.seen)
+			if (f.mixed.count(v) == 0) derived_[v] = l;
+	}
+
+	// a chain of them v2 = v1 + 8, v1 = a1 + 16
+	for (int i = 0; i < 4; i++) {
+		auto it = derived_.find(l.var);
+		if (it == derived_.end()) return;
+		l = loc_t{ it->second.var, it->second.off + l.off };
+	}
+}
+
+int64 taint_walker_t::sibling_bound(int var, int64 off) const {
+	if (!call_offs_built_) {
+		call_offs_built_ = true;
+
+		struct finder_t : public ctree_visitor_t {
+			std::map<int, std::set<int64>>& out;
+
+			finder_t(std::map<int, std::set<int64>>& o)
+				: ctree_visitor_t(CV_FAST), out(o) {}
+
+			int idaapi visit_expr(cexpr_t* e) override {
+				if (e->op != cot_call || e->a == nullptr) return 0;
+				for (carg_t& a : *e->a) {
+					loc_t l;
+					if (fold_addr(strip_casts(&a), nullptr, l) && l.var >= 0 &&
+						l.off > 0)
+						out[l.var].insert(l.off);
+				}
+				return 0;
+			}
+
+		} f(call_offs_);
+		f.apply_to(&cf->body, nullptr);
+	}
+
+	auto it = call_offs_.find(var);
+	if (it == call_offs_.end()) return INT64_MAX;
+
+	auto next = it->second.upper_bound(off);
+	return next == it->second.end() ? INT64_MAX : *next - off;
 }
 
 /** @brief Whether @p key lies inside @p p; @p rel receives its offset */
