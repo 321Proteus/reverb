@@ -1,24 +1,19 @@
 #include "files.hpp"
 #include "iri.hpp"
 #include "parser.hpp"
-#include <pro.h>
-#include <fpro.h>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 
 namespace rv::lv2::ttl {
 
-// The whole file, qfopen takes UTF-8 paths on Windows too
+// The whole file. The path is UTF-8, on Windows too
 static bool read_all(const std::string& path, std::string& out) {
-	FILE* f = qfopen(path.c_str(), "rb");
-	if (f == nullptr) return false;
+	std::ifstream f(std::filesystem::u8path(path), std::ios::binary);
+	if (!f) return false;
 
-	out.clear();
-	char buf[16384];
-	ssize_t n;
-	while ((n = qfread(f, buf, sizeof buf)) > 0)
-		out.append(buf, size_t(n));
-
-	qfclose(f);
-	return n == 0;
+	out.assign(std::istreambuf_iterator<char>(f), {});
+	return !f.bad();
 }
 
 bool load_file(graph_t& g, const std::string& path, std::string* error) {

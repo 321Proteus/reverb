@@ -1,6 +1,6 @@
 #pragma once
 
-#include "uris.hpp"
+#include "formats/lv2/bundle/uris.hpp"
 #include <pro.h>
 #include <vector>
 

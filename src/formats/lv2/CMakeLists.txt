@@ -1,21 +1,8 @@
 target_sources(reverb PRIVATE
-    bundle.cpp
-    bundle.hpp
-    descriptor.cpp
-    descriptor.hpp
-    extensions.cpp
-    extensions.hpp
-    features.cpp
-    features.hpp
-    handles.cpp
-    handles.hpp
-    instance.cpp
-    instance.hpp
     lv2.hpp
-    ports.cpp
-    ports.hpp
     scan.cpp
-    uris.hpp
 )
 
-add_subdirectory(turtle)
+add_subdirectory(turtle) # Turtle files, for REverb and the minihost
+add_subdirectory(bundle) # what a bundle describes, for both too
+add_subdirectory(label)  # labelling the binary, REverb only

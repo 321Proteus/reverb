@@ -168,7 +168,7 @@ void add_seed(const desc_t& d, const char* inst_type, const tinfo_t& st,
 
 	for (const dest_t& x : dests)
 		if (x.how == dest_t::FIELD && is_signal(*x.port))
-			ms.push_back({ x.off, c_ident(x.port->symbol), fp,
+			ms.push_back({ x.off, c_ident(x.port->symbol.c_str()), fp,
 				x.port->dir == port_t::OUT });
 
 	std::map<int64, std::vector<const dest_t*>> arrays;
@@ -306,8 +306,8 @@ void label_ports(const desc_t& d, const char* inst_type) {
 		cmt.sprnt("LV2 %s", port_text(*x.port).c_str());
 		if (!x.port->name.empty())
 			cmt.cat_sprnt(" \"%s\"", x.port->name.c_str());
-		add_member(
-			st, c_ident(x.port->symbol), buffer_type(*x.port), x.off, cmt);
+		add_member(st, c_ident(x.port->symbol.c_str()), buffer_type(*x.port),
+			x.off, cmt);
 	}
 
 	// Arrays of buffers, by the member pointing to them
@@ -388,7 +388,8 @@ void label_ports(const desc_t& d, const char* inst_type) {
 static std::set<qstring> port_plugins() {
 	std::set<qstring> out;
 	for (const subject_t& s : bundle().subjects)
-		if (s.ours && !s.ports.empty()) out.insert(s.is_ui ? s.plugin : s.uri);
+		if (s.ours && !s.ports.empty())
+			out.insert((s.is_ui ? s.plugin : s.uri).c_str());
 	return out;
 }
 
@@ -396,7 +397,7 @@ tinfo_t port_enum(const desc_t& d) {
 	const subject_t* subj = bundle_subject(d.uri);
 	if (subj == nullptr || subj->ports.empty()) return {};
 
-	const qstring plugin = subj->is_ui ? subj->plugin : subj->uri;
+	const qstring plugin = (subj->is_ui ? subj->plugin : subj->uri).c_str();
 	const bool alone = port_plugins().size() <= 1;
 	const qstring id = uri_ident(plugin);
 
@@ -409,7 +410,7 @@ tinfo_t port_enum(const desc_t& d) {
 	etd.set_nbytes(4); // uint32_t
 	for (const port_t& p : subj->ports) {
 		edm_t m;
-		m.name = prefix + c_ident(p.symbol);
+		m.name = prefix + c_ident(p.symbol.c_str());
 		m.value = p.index;
 		qstring c;
 		c.sprnt("%s %s", kind_name(p.kind), dir_name(p.dir));

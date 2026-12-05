@@ -1,5 +1,5 @@
 #include "features.hpp"
-#include "uris.hpp"
+#include "formats/lv2/bundle/uris.hpp"
 #include "core/log.hpp"
 #include "db/read.hpp"
 #include "decomp/analysis.hpp"
