@@ -23,11 +23,11 @@ namespace rv::vtbl {
 namespace {
 
 /**
- * @brief The right sides of the locals assigned exactly once
+ * @brief The right sides of the locals, for those assigned once or always
+ * the same value: `v100 = *(__int64 **)a1` on two paths
  */
 struct defs_t : public ctree_visitor_t {
-	std::map<int, cexpr_t*> rhs;
-	std::map<int, int> count;
+	std::map<int, std::vector<cexpr_t*>> rhs;
 
 	defs_t() : ctree_visitor_t(CV_FAST) {}
 
@@ -35,16 +35,66 @@ struct defs_t : public ctree_visitor_t {
 		if (e->op != cot_asg) return 0;
 
 		const cexpr_t* l = strip_casts(e->x);
-		if (l->op == cot_var) {
-			count[l->v.idx]++;
-			rhs[l->v.idx] = e->y;
-		}
+		if (l->op == cot_var) rhs[l->v.idx].push_back(e->y);
 		return 0;
 	}
 
-	cexpr_t* single(int var) const {
-		auto c = count.find(var);
-		return c != count.end() && c->second == 1 ? rhs.at(var) : nullptr;
+	/** Locals followed when comparing right sides */
+	static constexpr int SAME_DEPTH = 3;
+
+	cexpr_t* single(int var, int depth = SAME_DEPTH) const {
+		auto it = rhs.find(var);
+		if (it == rhs.end()) return nullptr;
+
+		const std::vector<cexpr_t*>& v = it->second;
+		if (v.size() == 1) return v.front();
+		if (depth <= 0) return nullptr;
+
+		for (size_t i = 1; i < v.size(); i++)
+			if (!same(v.front(), v[i], depth - 1)) return nullptr;
+		return v.front();
+	}
+
+	/**
+	 * Whether a and b compute the same value: casts aside, locals replaced
+	 * by their single right side. `*v100` is `**(_QWORD **)a1` with
+	 * `v100 = *(__int64 **)a1`
+	 */
+	bool same(const cexpr_t* a, const cexpr_t* b, int depth) const {
+		a = strip_casts(const_cast<cexpr_t*>(a));
+		b = strip_casts(const_cast<cexpr_t*>(b));
+		if (a == nullptr || b == nullptr) return false;
+
+		if (a->op == cot_var && b->op == cot_var && a->v.idx == b->v.idx)
+			return true;
+		if (depth > 0) {
+			if (a->op == cot_var)
+				if (const cexpr_t* r = single(a->v.idx, depth - 1))
+					return same(r, b, depth - 1);
+			if (b->op == cot_var)
+				if (const cexpr_t* r = single(b->v.idx, depth - 1))
+					return same(a, r, depth - 1);
+		}
+		if (a->op != b->op) return false;
+
+		switch (a->op) {
+		case cot_var: return false; // different locals
+		case cot_num: return a->numval() == b->numval();
+		case cot_obj: return a->obj_ea == b->obj_ea;
+		case cot_ptr:
+			return a->type.get_size() == b->type.get_size() &&
+				   same(a->x, b->x, depth);
+		case cot_memptr:
+		case cot_memref: return a->m == b->m && same(a->x, b->x, depth);
+		case cot_ref:	 return same(a->x, b->x, depth);
+		case cot_add:
+		case cot_sub:
+		case cot_idx:
+			return same(a->x, b->x, depth) && same(a->y, b->y, depth) &&
+				   (a->op != cot_add && a->op != cot_sub ||
+					   scaled_off(a, 1) == scaled_off(b, 1));
+		default: return false; // calls and the rest: not followed
+		}
 	}
 };
 
@@ -212,6 +262,9 @@ struct asg_collector_t : public ctree_visitor_t {
 
 /** @brief Constructor calls followed for one member at most */
 constexpr int MAX_DEPTH = 4;
+
+/** @brief Calls a struct's builder passes it to, followed for its members */
+constexpr int MAX_STRUCT_CALLS = 2;
 
 } // namespace
 
@@ -471,30 +524,114 @@ const class_set_t& devirt_t::member_classes(ea_t ti, sval_t off) const {
 		auto cs = ctors_->find(cls);
 		if (cs == ctors_->end()) continue;
 
-		for (const ea_t ctor : cs->second) {
-			cfuncptr_t cf = decompile_at(ctor);
-			if (cf == nullptr || cf->argidx.empty()) continue;
-
-			defs_t d;
-			d.apply_to(&cf->body, nullptr);
-			asg_collector_t ac;
-			ac.apply_to(&cf->body, nullptr);
-
-			for (cexpr_t* a : ac.asgs) {
-				// this->m = ..., possibly through a copy of this
-				cexpr_t* base;
-				int64 moff;
-				sval_t k;
-				cexpr_t* lhs = strip_casts(a->x);
-				if (lhs->type.get_size() != size_t(ptr_size()) ||
-					!split_load(lhs, base, moff) ||
-					!is_this_plus(&*cf, base, d, k) || sval_t(moff) + k != o)
-					continue;
-				expr_classes(&*cf, a->y, &d, 0, out);
-			}
-		}
+		for (const ea_t ctor : cs->second)
+			stored_classes(ctor, o, 0, out);
 	}
 	return out;
+}
+
+void devirt_t::stored_classes(
+	ea_t func, sval_t off, int calls, class_set_t& out) const {
+	cfuncptr_t cf = decompile_at(func);
+	if (cf == nullptr || cf->argidx.empty()) return;
+
+	defs_t d;
+	d.apply_to(&cf->body, nullptr);
+	asg_collector_t ac;
+	ac.apply_to(&cf->body, nullptr);
+
+	for (cexpr_t* a : ac.asgs) {
+		// this->m = ..., possibly through a copy of this
+		cexpr_t* base;
+		int64 moff;
+		sval_t k;
+		cexpr_t* lhs = strip_casts(a->x);
+		if (lhs->type.get_size() != size_t(ptr_size()) ||
+			!split_load(lhs, base, moff) || !is_this_plus(&*cf, base, d, k) ||
+			sval_t(moff) + k != off)
+			continue;
+		expr_classes(&*cf, a->y, &d, 0, out);
+	}
+	if (calls <= 0) return;
+
+	// init(this + k, ...): its stores at off - k
+	struct direct_calls_t : public ctree_visitor_t {
+		std::vector<cexpr_t*> calls;
+		direct_calls_t() : ctree_visitor_t(CV_FAST) {}
+		int idaapi visit_expr(cexpr_t* e) override {
+			if (e->op == cot_call && e->a != nullptr && !e->a->empty() &&
+				strip_casts(e->x)->op == cot_obj)
+				calls.push_back(e);
+			return 0;
+		}
+	} dc;
+	dc.apply_to(&cf->body, nullptr);
+
+	std::set<std::pair<ea_t, sval_t>> done;
+	for (cexpr_t* c : dc.calls) {
+		sval_t k;
+		const ea_t f = resolve_thunk(strip_casts(c->x)->obj_ea);
+		if (f == func || !is_code_addr(f) ||
+			!is_this_plus(&*cf, &c->a->at(0), d, k) ||
+			!done.insert({ f, off - k }).second)
+			continue;
+
+		const func_t* pf = get_func(f);
+		if (pf == nullptr || (pf->flags & FUNC_LIB) != 0) continue;
+		stored_classes(f, off - k, calls - 1, out);
+	}
+}
+
+const class_set_t& devirt_t::struct_member_classes(
+	const qstring& type, sval_t off) const {
+	auto [it, fresh] = struct_members_.try_emplace({ type, off });
+	if (!fresh) return it->second;
+
+	class_set_t found;
+	auto [lo, hi] = struct_ctors_.equal_range(type);
+	for (auto c = lo; c != hi; ++c)
+		stored_classes(c->second, off, MAX_STRUCT_CALLS, found);
+
+	class_set_t& out = struct_members_.at({ type, off });
+	out = std::move(found);
+	return out;
+}
+
+void devirt_t::add_struct_ctor(const qstring& type, ea_t func) {
+	if (type.empty() || func == BADADDR) return;
+	auto [lo, hi] = struct_ctors_.equal_range(type);
+	for (auto it = lo; it != hi; ++it)
+		if (it->second == func) return;
+	struct_ctors_.emplace(type, func);
+	struct_members_.clear();
+	rv_log("Devirtualization: %s is built by %a", type.c_str(), func);
+}
+
+bool devirt_t::from_struct(cfunc_t* cf, const vcall_t& vc, size_t idx,
+	const void* defs, std::vector<vtarget_t>& out, qstring* how) const {
+	if (struct_ctors_.empty()) return false;
+	const defs_t& d = *static_cast<const defs_t*>(defs);
+
+	// *(p + off), p a pointer to the struct (or a local holding one)
+	cexpr_t* base;
+	int64 moff;
+	if (!split_load(vc.obj, base, moff)) return false;
+
+	qstring type = pointee_name(base->type);
+	if (type.empty()) type = pointee_name(strip_casts(base)->type);
+	if (type.empty()) type = pointee_name(follow(base, d)->type);
+	if (type.empty() || struct_ctors_.count(type) == 0) return false;
+
+	const class_set_t& m = struct_member_classes(type, sval_t(moff));
+	for (const auto& [ti, sub] : m)
+		add_slot(vtable_at(ti, sub + sval_t(vc.sub)), idx, out);
+
+	if (out.empty()) return false;
+	if (how != nullptr)
+		how->sprnt("member +0x%llX of %s: %s%s", (unsigned long long)moff,
+			type.c_str(), class_name(m.begin()->first).c_str(),
+			m.size() > 1 ? " and others" : "");
+	return true;
 }
 
 bool devirt_t::from_field(ea_t func, const vcall_t& vc, size_t idx,
@@ -651,6 +788,9 @@ std::vector<vtarget_t> devirt_t::resolve(cfunc_t* cf, cexpr_t* call,
 			return out;
 		}
 	}
+
+	// a member of a struct a format knows the builder of: instance->plugin
+	if (from_struct(cf, vc, idx, &d, out, how)) return out;
 
 	// loaded from a typed field the constructors set: effect->object
 	if (vc.declared.empty() && from_field(cf->entry_ea, vc, idx, out, how))

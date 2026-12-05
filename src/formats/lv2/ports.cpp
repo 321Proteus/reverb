@@ -255,6 +255,10 @@ void add_seed(const desc_t& d, const char* inst_type, const tinfo_t& st,
 	s.shape.create_ptr(shape);
 	g_seeds.x.seeds.push_back(s);
 
+	// instance->plugin->run()
+	if (d.instance.ctor != BADADDR)
+		g_seeds.x.struct_ctors.push_back({ inst_type, d.instance.ctor });
+
 	int ins = 0, outs = 0;
 	for (const udm_t& u : udt)
 		(std::any_of(g_seeds.x.dirs.begin(), g_seeds.x.dirs.end(),

@@ -124,4 +124,18 @@ std::vector<seed_t> find_seeds(InterfaceSet is) {
 	return out;
 }
 
+std::vector<std::pair<qstring, ea_t>> find_struct_ctors(InterfaceSet is) {
+	std::vector<std::pair<qstring, ea_t>> out;
+	is.for_each([&](Interface iface) {
+		const FormatModule* m = get_format_module(iface);
+		if (m == nullptr || m->extra_seeds == nullptr) return;
+
+		if (const extra_seeds_t* x = m->extra_seeds(); x != nullptr)
+			out.insert(
+				out.end(), x->struct_ctors.begin(), x->struct_ctors.end());
+	});
+
+	return out;
+}
+
 } // namespace rv::taint

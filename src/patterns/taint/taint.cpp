@@ -74,6 +74,8 @@ void run(InterfaceSet is, const rtti::class_hierarchy& classes,
 
 	vtbl::devirt_t devirt;
 	devirt.build(classes, &ctors, &objects);
+	for (const auto& [type, func] : find_struct_ctors(is))
+		devirt.add_struct_ctor(type, func);
 	engine_t eng(dirs, &devirt);
 
 	for (size_t i = 0; i < seeds.size(); i++) {

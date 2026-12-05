@@ -62,7 +62,13 @@ std::vector<seed_t> find_seeds(InterfaceSet is);
 struct extra_seeds_t {
 	std::vector<seed_t> seeds;
 	std::vector<dir_spec_t> dirs;
+	/** Struct type -> a function building it, for virtual calls on objects
+	 * it holds (see vtbl::devirt_t::add_struct_ctor) */
+	std::vector<std::pair<qstring, ea_t>> struct_ctors;
 };
+
+// The struct builders of the detected formats' extra seeds
+std::vector<std::pair<qstring, ea_t>> find_struct_ctors(InterfaceSet is);
 
 // The output members of the detected formats, both static and extra
 std::vector<const dir_spec_t*> find_dirs(InterfaceSet is);
