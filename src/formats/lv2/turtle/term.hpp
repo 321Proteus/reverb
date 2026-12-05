@@ -60,7 +60,8 @@ constexpr const char* RDF_FIRST =
 	"http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
 constexpr const char* RDF_REST =
 	"http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
-constexpr const char* RDF_NIL = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
+constexpr const char* RDF_NIL =
+	"http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
 
 constexpr const char* XSD_INTEGER = "http://www.w3.org/2001/XMLSchema#integer";
 constexpr const char* XSD_DECIMAL = "http://www.w3.org/2001/XMLSchema#decimal";

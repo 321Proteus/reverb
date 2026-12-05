@@ -53,8 +53,7 @@ parts_t split(const std::string& s) {
 	if (i < s.size() && s[i] == '?') {
 		p.has_query = true;
 		end = s.find('#', i);
-		p.query =
-			s.substr(i + 1, end == std::string::npos ? end : end - i - 1);
+		p.query = s.substr(i + 1, end == std::string::npos ? end : end - i - 1);
 		i = end == std::string::npos ? s.size() : end;
 	}
 
@@ -166,8 +165,8 @@ std::string file_iri(const std::string& path) {
 
 	for (unsigned char c : path) {
 		if (c == '\\') c = '/';
-		if (c <= 0x20 || c == 0x7f || std::string("%#?<>\"{}|^`").find(char(c)) !=
-										  std::string::npos) {
+		if (c <= 0x20 || c == 0x7f ||
+			std::string("%#?<>\"{}|^`").find(char(c)) != std::string::npos) {
 			s += '%';
 			s += HEX[c >> 4];
 			s += HEX[c & 15];
