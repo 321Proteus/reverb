@@ -1,7 +1,7 @@
 /**
  * @file host.cpp
- * @brief LV2 for reverb-minihost: the plugin's lifecycle and its ports (the
- * ABI is in abi.hpp, the features in features.cpp)
+ * @brief LV2 for reverb-minihost: the plugin's lifecycle, its ports and its
+ * state (the ABI is in abi.hpp, the features in features.cpp)
  *
  * The binary says little: lv2_descriptor() gives URIs and functions only.
  * Which plugins it holds, their ports and their ranges come from the
@@ -10,12 +10,14 @@
 #include "formats/host.hpp"
 #include "abi.hpp"
 #include "features.hpp"
+#include "state.hpp"
 #include "formats/lv2/bundle/manifest.hpp"
 #include "formats/lv2/bundle/uris.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -107,6 +109,8 @@ public:
 		}
 
 		rv_host_log("extension_data: %s", exts.empty() ? "none" : exts.c_str());
+		state_ =
+			(const LV2_State_Interface*)desc_->extension_data(kStateInterface);
 		make_ports();
 
 		return instantiate(LOAD_RATE, LOAD_BLOCK);
@@ -141,12 +145,17 @@ public:
 		if (handle_ == nullptr) return false;
 
 		if (s.sample_rate != rate_ || s.block_size > max_block_) {
-			rv_host_log("instantiating again at %g Hz, %u frames: the "
-						"state is not carried over",
+			rv_host_log("instantiating again at %g Hz, %u frames",
 				s.sample_rate, s.block_size);
+
+			// The control values are the host's, the properties carried over
+			State st;
+			const bool saved =
+				state_ != nullptr && st.save(state_, handle_, features_);
 			cleanup();
 			if (!instantiate(s.sample_rate, std::max(s.block_size, LOAD_BLOCK)))
 				return false;
+			if (saved) st.restore(state_, handle_, features_);
 		}
 
 		if (desc_->activate != nullptr) desc_->activate(handle_);
@@ -157,6 +166,10 @@ public:
 	}
 
 	float process(const host::Block& b) override {
+		// load_state() is restoring: this block stays silent
+		std::unique_lock<std::mutex> lock(run_mutex_, std::try_to_lock);
+		if (!lock.owns_lock()) return 0.f;
+
 		pending_.take(&changes_);
 		for (const host::ParamQueue::Change& c : changes_)
 			if (Port* p = control_in(c.id)) p->value = float(c.value);
@@ -229,6 +242,47 @@ public:
 		return true;
 	}
 
+	bool save_state(std::vector<uint8_t>* out) override {
+		State st;
+		for (size_t c : controls_)
+			st.ports.emplace_back(ports_[c].info->symbol, ports_[c].value);
+
+		if (state_ == nullptr)
+			rv_host_log("no state:interface: the control values only");
+		else if (!st.save(state_, handle_, features_))
+			return false;
+
+		st.encode(out);
+		rv_host_log("state: %zu control values, %zu properties, %zu bytes",
+			st.ports.size(), st.props.size(), out->size());
+		return true;
+	}
+
+	bool load_state(const std::vector<uint8_t>& data) override {
+		State st;
+		if (!st.decode(data)) {
+			rv_host_log("not an LV2 state saved by the minihost");
+			return false;
+		}
+
+		// process() skips blocks when restore() runs with run()
+		std::lock_guard<std::mutex> lock(run_mutex_);
+		for (const auto& [symbol, value] : st.ports) {
+			Port* p = control_in(symbol);
+			if (p != nullptr) p->value = value;
+			else
+				rv_host_log("state: no control input %s", symbol.c_str());
+		}
+
+		if (st.props.empty()) return true;
+		if (state_ == nullptr) {
+			rv_host_log("state: %zu properties, but no state:interface",
+				st.props.size());
+			return false;
+		}
+		return st.restore(state_, handle_, features_);
+	}
+
 	bool crash() override {
 		if (desc_ == nullptr) {
 			rv_host_log("no descriptor to call");
@@ -241,6 +295,7 @@ public:
 
 	void unload() override {
 		cleanup();
+		state_ = nullptr;
 		if (lib_desc_ != nullptr && lib_desc_->cleanup != nullptr)
 			lib_desc_->cleanup(lib_desc_->handle);
 		lib_desc_ = nullptr;
@@ -419,6 +474,12 @@ private:
 		}
 	}
 
+	Port* control_in(const std::string& symbol) {
+		for (size_t c : controls_)
+			if (ports_[c].info->symbol == symbol) return &ports_[c];
+		return nullptr;
+	}
+
 	Port* control_in(uint32_t index) {
 		for (size_t c : controls_)
 			if (ports_[c].info->index == index) return &ports_[c];
@@ -474,6 +535,8 @@ private:
 	const LV2_Lib_Descriptor* lib_desc_ = nullptr;
 	const LV2_Descriptor* desc_ = nullptr;
 	LV2_Handle handle_ = nullptr;
+	const LV2_State_Interface* state_ = nullptr;
+	std::mutex run_mutex_; ///< Held by run() and state restore
 	double rate_ = 0;
 	uint32_t max_block_ = 0;
 	bool active_ = false;

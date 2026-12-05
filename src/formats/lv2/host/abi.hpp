@@ -5,6 +5,7 @@
  * the LV2 headers (lv2/core/lv2.h, lv2/urid, lv2/options, lv2/log, lv2/atom)
  */
 #include <cstdarg>
+#include <cstddef>
 #include <cstdint>
 
 namespace rv::lv2::abi {
@@ -102,6 +103,40 @@ struct LV2_Worker_Schedule {
 		void* handle, uint32_t size, const void* data);
 };
 
+enum LV2_State_Status : int {
+	LV2_STATE_SUCCESS,
+	LV2_STATE_ERR_UNKNOWN,
+	LV2_STATE_ERR_BAD_TYPE,
+	LV2_STATE_ERR_BAD_FLAGS,
+	LV2_STATE_ERR_NO_FEATURE,
+	LV2_STATE_ERR_NO_PROPERTY,
+	LV2_STATE_ERR_NO_SPACE
+};
+
+enum LV2_State_Flags : uint32_t {
+	LV2_STATE_IS_POD = 1,
+	LV2_STATE_IS_PORTABLE = 2,
+	LV2_STATE_IS_NATIVE = 4
+};
+
+typedef void* LV2_State_Handle;
+
+typedef LV2_State_Status (*LV2_State_Store_Function)(LV2_State_Handle handle,
+	uint32_t key, const void* value, size_t size, uint32_t type,
+	uint32_t flags);
+
+typedef const void* (*LV2_State_Retrieve_Function)(LV2_State_Handle handle,
+	uint32_t key, size_t* size, uint32_t* type, uint32_t* flags);
+
+struct LV2_State_Interface {
+	LV2_State_Status (*save)(LV2_Handle instance,
+		LV2_State_Store_Function store, LV2_State_Handle handle, uint32_t flags,
+		const LV2_Feature* const* features);
+	LV2_State_Status (*restore)(LV2_Handle instance,
+		LV2_State_Retrieve_Function retrieve, LV2_State_Handle handle,
+		uint32_t flags, const LV2_Feature* const* features);
+};
+
 struct LV2_Atom {
 	uint32_t size; ///< Of the body, after this header
 	uint32_t type;
@@ -127,6 +162,7 @@ constexpr const char* kOptions = RV_LV2_NS "ext/options#options";
 constexpr const char* kLog = RV_LV2_NS "ext/log#log";
 constexpr const char* kWorkerSchedule = RV_LV2_NS "ext/worker#schedule";
 constexpr const char* kWorkerInterface = RV_LV2_NS "ext/worker#interface";
+constexpr const char* kStateInterface = RV_LV2_NS "ext/state#interface";
 constexpr const char* kBoundedBlockLength =
 	RV_LV2_NS "ext/buf-size#boundedBlockLength";
 
