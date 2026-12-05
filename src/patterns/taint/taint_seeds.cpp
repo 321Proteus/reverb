@@ -57,6 +57,11 @@ std::vector<const dir_spec_t*> find_dirs(InterfaceSet is) {
 
 		for (size_t i = 0; i < m->n_dirs; i++)
 			out.push_back(&m->dirs[i]);
+
+		if (m->extra_seeds == nullptr) return;
+		if (const extra_seeds_t* x = m->extra_seeds(); x != nullptr)
+			for (const dir_spec_t& d : x->dirs)
+				out.push_back(&d);
 	});
 
 	return out;
@@ -73,9 +78,7 @@ std::vector<seed_t> find_seeds(InterfaceSet is) {
 
 	std::vector<seed_t> out;
 	std::vector<std::pair<ea_t, int>> seen; // (thunk target, arg)
-	if (specs.empty()) return out;
-
-	const size_t n = get_func_qty();
+	const size_t n = specs.empty() ? 0 : get_func_qty();
 	for (size_t i = 0; i < n; i++) {
 		const func_t* f = getn_func(i);
 		if (f == nullptr || (f->flags & FUNC_LIB) != 0) continue;
@@ -95,9 +98,29 @@ std::vector<seed_t> find_seeds(InterfaceSet is) {
 
 			rv_log(
 				"Taint seed: %s -> %a arg %d", s->reason, f->start_ea, s->arg);
-			out.push_back({ f->start_ea, s });
+			out.push_back({ f->start_ea, s, {} });
 		}
 	}
+
+	is.for_each([&](Interface iface) {
+		const FormatModule* m = get_format_module(iface);
+		if (m == nullptr || m->extra_seeds == nullptr) return;
+
+		const extra_seeds_t* x = m->extra_seeds();
+		if (x == nullptr) return;
+
+		for (const seed_t& s : x->seeds) {
+			const std::pair<ea_t, int> key{ resolve_thunk(s.func),
+				s.spec->arg };
+			if (std::find(seen.begin(), seen.end(), key) != seen.end())
+				continue;
+			seen.push_back(key);
+
+			rv_log("Taint seed: %s -> %a arg %d", s.spec->reason, s.func,
+				s.spec->arg);
+			out.push_back(s);
+		}
+	});
 	return out;
 }
 

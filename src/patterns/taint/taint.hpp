@@ -43,13 +43,28 @@ struct dir_spec_t {
 /** @brief a single taint seed */
 struct seed_t {
 	ea_t func = BADADDR;			   ///< the tainted function
-	const seed_spec_t* spec = nullptr; ///< into a FormatModule's static table
+	const seed_spec_t* spec = nullptr; ///< into a FormatModule's table
+	/** The seeded argument's shape (see value.hpp), empty for its applied
+	 * type */
+	tinfo_t shape;
 };
 
-// Functions whose applied prototype matches a spec of the detected formats
+// Functions whose applied prototype matches a spec of the detected formats,
+// then the formats' extra seeds
 std::vector<seed_t> find_seeds(InterfaceSet is);
 
-// The output members of the detected formats
+/**
+ * @brief Seeds found in the binary itself at label time (e.g. LV2 port
+ * members), so no static spec matches them
+ *
+ * Owned by the format module, valid until rescan
+ */
+struct extra_seeds_t {
+	std::vector<seed_t> seeds;
+	std::vector<dir_spec_t> dirs;
+};
+
+// The output members of the detected formats, both static and extra
 std::vector<const dir_spec_t*> find_dirs(InterfaceSet is);
 
 // Find the seeds and propagate their taint through the calls, virtual ones

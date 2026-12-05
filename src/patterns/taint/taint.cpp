@@ -78,8 +78,10 @@ void run(InterfaceSet is, const rtti::class_hierarchy& classes,
 
 	for (size_t i = 0; i < seeds.size(); i++) {
 		const seed_spec_t& s = *seeds[i].spec;
+		const tinfo_t& shape = seeds[i].shape;
 		eng.add_seed(seeds[i].func, s.arg,
-			seed_val(arg_type(seeds[i].func, s.arg), s.output, int(i)));
+			seed_val(shape.empty() ? arg_type(seeds[i].func, s.arg) : shape,
+				s.output, int(i)));
 	}
 
 	eng.run();

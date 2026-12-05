@@ -3,6 +3,7 @@
 #include "descriptor.hpp"
 #include "features.hpp"
 #include "handles.hpp"
+#include "ports.hpp"
 #include "core/log.hpp"
 #include "db/func_iter.hpp"
 #include "db/members.hpp"
@@ -103,6 +104,7 @@ static std::vector<desc_t> scan_descriptors(
 
 void scan() {
 	g_state = {};
+	reset_taint_seeds();
 
 	tinfo_t probe; // lookup only
 	if (!probe.get_named_type(nullptr, "LV2_Descriptor")) {
@@ -150,6 +152,8 @@ void scan() {
 }
 
 void prepare() { prepare_bundle(); }
+
+const taint::extra_seeds_t* extra_seeds() { return taint_seeds(); }
 
 static void label_entry(const entry_t& e, ea_t ea) {
 	if (ea == BADADDR || rv::ensure_func(ea) == nullptr) return;

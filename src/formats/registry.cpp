@@ -120,7 +120,7 @@ static const FormatModule kVst2 = { &vst2::scan, &vst2::label_entry, kVst2Bpts,
 static const FormatModule kClap = { &clap::scan, &clap::label, kClapBpts,
 	kClapSeeds, std::size(kClapSeeds), kClapDirs, std::size(kClapDirs) };
 static const FormatModule kLv2 = { &lv2::scan, &lv2::label, nullptr, nullptr,
-	0, nullptr, 0, &lv2::prepare };
+	0, nullptr, 0, &lv2::prepare, &lv2::extra_seeds };
 /**
  * @brief Table of format modules for scanning, labelling, and type
  * access

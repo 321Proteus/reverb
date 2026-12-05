@@ -27,6 +27,8 @@ typedef struct {
 	/** Asks the user for what scan() needs, before the wait box opens, or
 	 * null */
 	void (*prepare)();
+	/** Seeds found by label() (see taint::extra_seeds_t) or null */
+	const taint::extra_seeds_t* (*extra_seeds)();
 } FormatModule;
 
 /**
