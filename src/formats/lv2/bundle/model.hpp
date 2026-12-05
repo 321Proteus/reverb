@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -28,6 +29,22 @@ struct port_t {
 
 	enum kind_t : uint8_t { OTHER, AUDIO, CONTROL, CV, ATOM, EVENT };
 	kind_t kind = OTHER;
+
+	/// lv2:portProperty
+	enum prop_t : uint8_t {
+		INTEGER = 1,			 ///< lv2:integer
+		TOGGLED = 2,			 ///< lv2:toggled
+		ENUMERATION = 4,		 ///< lv2:enumeration
+		CONNECTION_OPTIONAL = 8, ///< lv2:connectionOptional
+		LOGARITHMIC = 16		 ///< port-props:logarithmic
+	};
+	uint8_t props = 0;
+
+	/// Control ports: lv2:default, lv2:minimum and lv2:maximum, NaN if unset
+	float def = NAN, min = NAN, max = NAN;
+	uint32_t min_size = 0; ///< Atom ports: rsz:minimumSize, 0 if unset
+
+	bool has(prop_t p) const { return (props & p) != 0; }
 };
 
 /** @brief A plugin or UI of the manifest: a subject with a binary */
@@ -42,6 +59,11 @@ struct subject_t {
 	std::vector<std::string> uis; ///< plugins: their ui:ui
 	std::string plugin;			  ///< UIs: the plugin whose ui:ui names it
 	std::vector<port_t> ports;	  ///< a plugin's, or a UI's plugin's
+
+	// For hosting, not stored by REverb
+	std::string name;				   ///< doap:name
+	std::vector<std::string> required; ///< lv2:requiredFeature
+	std::vector<std::string> optional; ///< lv2:optionalFeature
 };
 
 /** @brief What was read of the bundle */

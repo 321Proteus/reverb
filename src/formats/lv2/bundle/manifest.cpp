@@ -13,6 +13,9 @@ const std::string LV2 = "http://lv2plug.in/ns/lv2core#";
 const std::string UI = "http://lv2plug.in/ns/extensions/ui#";
 const std::string ATOM = "http://lv2plug.in/ns/ext/atom#";
 const std::string EV = "http://lv2plug.in/ns/ext/event#";
+const std::string RSZ = "http://lv2plug.in/ns/ext/resize-port#";
+const std::string PPROPS = "http://lv2plug.in/ns/ext/port-props#";
+const std::string DOAP_NAME = "http://usefulinc.com/ns/doap#name";
 const std::string RDF_TYPE = ttl::ns::RDF_TYPE;
 } // namespace ns
 
@@ -69,6 +72,23 @@ std::string pick_literal(
 	return best != nullptr ? best->value : std::string();
 }
 
+// A numeric literal or NaN if there is none
+float number(
+	const ttl::graph_t& g, const ttl::term_t& s, const std::string& p) {
+	double v;
+	const ttl::term_t* o = g.object(s, p);
+	return o != nullptr && ttl::as_double(*o, v) ? float(v) : NAN;
+}
+
+// The IRIs of (s, p, *)
+std::vector<std::string> iris(
+	const ttl::graph_t& g, const ttl::term_t& s, const std::string& p) {
+	std::vector<std::string> out;
+	for (const ttl::term_t* o : g.objects(s, p))
+		if (o->is_iri()) out.push_back(o->value);
+	return out;
+}
+
 std::vector<port_t> read_ports(
 	const ttl::graph_t& g, const ttl::term_t& plugin) {
 	std::vector<port_t> out;
@@ -99,6 +119,28 @@ std::vector<port_t> read_ports(
 			else if (v == ns::EV + "EventPort")
 				pt.kind = port_t::EVENT;
 		}
+		for (const ttl::term_t* t : g.objects(*p, ns::LV2 + "portProperty")) {
+			const std::string& v = t->value;
+			if (v == ns::LV2 + "integer") pt.props |= port_t::INTEGER;
+			else if (v == ns::LV2 + "toggled")
+				pt.props |= port_t::TOGGLED;
+			else if (v == ns::LV2 + "enumeration")
+				pt.props |= port_t::ENUMERATION;
+			else if (v == ns::LV2 + "connectionOptional")
+				pt.props |= port_t::CONNECTION_OPTIONAL;
+			else if (v == ns::PPROPS + "logarithmic")
+				pt.props |= port_t::LOGARITHMIC;
+		}
+
+		pt.def = number(g, *p, ns::LV2 + "default");
+		pt.min = number(g, *p, ns::LV2 + "minimum");
+		pt.max = number(g, *p, ns::LV2 + "maximum");
+
+		long long sz;
+		const ttl::term_t* ms = g.object(*p, ns::RSZ + "minimumSize");
+		if (ms != nullptr && ttl::as_int(*ms, sz) && sz > 0)
+			pt.min_size = uint32_t(sz);
+
 		out.push_back(std::move(pt));
 	}
 
@@ -187,9 +229,11 @@ bool read_manifest(const std::string& manifest, const std::string& binary,
 		if (!s.ours) continue;
 
 		if (!s.is_ui) {
-			for (const ttl::term_t* u : g.objects(nodes[k], ns::UI + "ui"))
-				if (u->is_iri()) s.uis.push_back(u->value);
+			s.uis = iris(g, nodes[k], ns::UI + "ui");
 			s.ports = read_ports(g, nodes[k]);
+			s.name = pick_literal(g, nodes[k], ns::DOAP_NAME);
+			s.required = iris(g, nodes[k], ns::LV2 + "requiredFeature");
+			s.optional = iris(g, nodes[k], ns::LV2 + "optionalFeature");
 			continue;
 		}
 

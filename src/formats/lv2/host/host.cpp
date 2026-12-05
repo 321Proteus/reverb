@@ -1,0 +1,496 @@
+/**
+ * @file host.cpp
+ * @brief LV2 for reverb-minihost: the plugin's lifecycle and its ports (the
+ * ABI is in abi.hpp, the features in features.cpp)
+ *
+ * The binary says little: lv2_descriptor() gives URIs and functions only.
+ * Which plugins it holds, their ports and their ranges come from the
+ * bundle's Turtle (bundle/manifest.hpp), next to the binary.
+ */
+#include "formats/host.hpp"
+#include "abi.hpp"
+#include "features.hpp"
+#include "formats/lv2/bundle/manifest.hpp"
+#include "formats/lv2/bundle/uris.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace rv::lv2 {
+namespace {
+
+using namespace abi;
+
+/// Samplerate for the initial instantiation, activate()
+/// instantiates again when the engine runs otherwise
+constexpr double LOAD_RATE = 48000;
+constexpr uint32_t LOAD_BLOCK = 4096;
+/// Bytes of an atom port's buffer, unless the port asks for more
+constexpr uint32_t ATOM_SIZE = 8192;
+
+size_t last_sep(const std::string& p) { return p.find_last_of("/\\"); }
+
+/// A port and what it is connected to
+struct Port {
+	const port_t* info = nullptr;
+	float value = 0;			  ///< Control ports
+	float* signal = nullptr;	  ///< Audio and CV ports, in a Channels
+	std::vector<uint64_t> buffer; ///< Atom and other ports, 8-byte aligned
+};
+
+const char* kind_name(port_t::kind_t k) {
+	switch (k) {
+	case port_t::AUDIO:	  return "audio";
+	case port_t::CONTROL: return "control";
+	case port_t::CV:	  return "CV";
+	case port_t::ATOM:	  return "atom";
+	case port_t::EVENT:	  return "event";
+	default:			  return "other";
+	}
+}
+
+/// A control port's range: its minimum and maximum, 0..1 when not given
+void range_of(const port_t& p, float* lo, float* hi) {
+	*lo = std::isnan(p.min) ? 0.f : p.min;
+	*hi = std::isnan(p.max) ? 1.f : p.max;
+	if (*hi < *lo) std::swap(*lo, *hi);
+}
+
+class Lv2Host final : public host::PluginHost {
+public:
+	Interface format() const override { return Interface::LV2; }
+
+	bool load(host::SharedLib& lib, const host::LoadOptions& opts) override {
+		const std::string& bin = opts.binary_path;
+		const size_t sep = last_sep(bin);
+
+		bundle_ = sep == std::string::npos ? "./" : bin.substr(0, sep + 1);
+		const std::string file =
+			sep == std::string::npos ? bin : bin.substr(sep + 1);
+
+		if (!read_bundle(file)) return false;
+
+		const std::vector<const subject_t*> plugins = this_binary();
+		if (plugins.empty()) {
+			rv_host_log("manifest.ttl names no plugin in %s", file.c_str());
+			return false;
+		}
+
+		for (size_t i = 0; i < plugins.size(); i++) {
+			rv_host_log("  plugin %zu: %s (%s)", i, plugins[i]->name.c_str(),
+				plugins[i]->uri.c_str());
+		}
+
+		if (opts.class_index < 0 ||
+			size_t(opts.class_index) >= plugins.size()) {
+			rv_host_log("no plugin #%d", opts.class_index);
+			return false;
+		}
+
+		plugin_ = plugins[size_t(opts.class_index)];
+
+		host::step("entry");
+		if (!find_descriptor(lib)) return false;
+
+		for (const std::string& f : plugin_->required)
+			if (!features_.provides(f))
+				rv_host_log("requires %s: not provided", f.c_str());
+
+		// What it implements, before there is an instance
+		std::string exts;
+		for (const uri_type_t& e : EXTENSIONS) {
+			if (desc_->extension_data(e.uri) != nullptr)
+				exts += std::string(exts.empty() ? "" : ", ") + e.type;
+		}
+
+		rv_host_log("extension_data: %s", exts.empty() ? "none" : exts.c_str());
+		make_ports();
+
+		return instantiate(LOAD_RATE, LOAD_BLOCK);
+	}
+
+	void idle() override { features_.worker().work(); }
+
+	void describe() const override {
+		if (plugin_ == nullptr) return;
+
+		size_t n[6][3] = {}; // kind, direction
+		for (const Port& p : ports_)
+			n[p.info->kind][p.info->dir]++;
+
+		std::string s;
+		for (int k = port_t::AUDIO; k <= port_t::EVENT; k++) {
+			for (int d = port_t::IN; d <= port_t::OUT; d++) {
+
+				if (n[k][d] != 0) {
+					s += (s.empty() ? "" : ", ") + std::to_string(n[k][d]) +
+						 " " + kind_name(port_t::kind_t(k)) +
+						 (d == port_t::IN ? " in" : " out");
+				}
+			}
+		}
+
+		rv_host_log("LV2 \"%s\" %s: %s", plugin_->name.c_str(),
+			plugin_->uri.c_str(), s.empty() ? "no ports" : s.c_str());
+	}
+
+	bool activate(const host::ProcessSetup& s) override {
+		if (handle_ == nullptr) return false;
+
+		if (s.sample_rate != rate_ || s.block_size > max_block_) {
+			rv_host_log("instantiating again at %g Hz, %u frames: the "
+						"state is not carried over",
+				s.sample_rate, s.block_size);
+			cleanup();
+			if (!instantiate(s.sample_rate, std::max(s.block_size, LOAD_BLOCK)))
+				return false;
+		}
+
+		if (desc_->activate != nullptr) desc_->activate(handle_);
+		rv_host_log("activate");
+		active_ = true;
+
+		return true;
+	}
+
+	float process(const host::Block& b) override {
+		pending_.take(&changes_);
+		for (const host::ParamQueue::Change& c : changes_)
+			if (Port* p = control_in(c.id)) p->value = float(c.value);
+
+		// The main input first, then the sidechain, then silence
+		ins_.clear(b.frames);
+		ins_.fill(b.main_in, b.frames, 0, 2);
+		ins_.fill(b.side_in, b.frames, 2, 4);
+		outs_.clear(b.frames);
+		cv_.clear(b.frames);
+		reset_atoms();
+
+		desc_->run(handle_, b.frames);
+		features_.worker().respond();
+
+		outs_.copy_to(b.output, b.frames);
+		return outs_.peak(b.frames);
+	}
+
+	void deactivate() override {
+		if (active_ && desc_->deactivate != nullptr) desc_->deactivate(handle_);
+		if (active_) rv_host_log("deactivate");
+		active_ = false;
+	}
+
+	size_t param_count() const override { return controls_.size(); }
+
+	bool param(size_t index, host::Param* out) const override {
+		if (index >= controls_.size()) return false;
+
+		const Port& p = ports_[controls_[index]];
+		const port_t& i = *p.info;
+
+		float lo, hi;
+		range_of(i, &lo, &hi);
+
+		out->id = i.index;
+		out->name = i.name.empty() ? i.symbol : i.name;
+		out->stepped = i.has(port_t::INTEGER) || i.has(port_t::TOGGLED) ||
+					   i.has(port_t::ENUMERATION);
+		out->value = normalize(i, p.value);
+
+		char text[64];
+		if (i.has(port_t::TOGGLED))
+			std::snprintf(text, sizeof text, "%s", p.value > 0 ? "on" : "off");
+		else if (out->stepped)
+			std::snprintf(text, sizeof text, "%d", int(std::lround(p.value)));
+		else
+			std::snprintf(text, sizeof text, "%g", p.value);
+		out->text = text;
+
+		return true;
+	}
+
+	bool set_param(uint32_t id, double value) override {
+		Port* p = control_in(id);
+		if (p == nullptr) {
+			rv_host_log("port %u is not a control input", id);
+			return false;
+		}
+
+		const float plain = denormalize(*p->info, value);
+
+		// Active, the audio thread writes it before the next run()
+		if (active_) {
+			pending_.push(id, plain);
+			rv_host_log("queued: applies with the next block");
+		} else
+			p->value = plain;
+		return true;
+	}
+
+	bool crash() override {
+		if (desc_ == nullptr) {
+			rv_host_log("no descriptor to call");
+			return false;
+		}
+		rv_host_log("calling extension_data(NULL)");
+		desc_->extension_data(nullptr);
+		return true;
+	}
+
+	void unload() override {
+		cleanup();
+		if (lib_desc_ != nullptr && lib_desc_->cleanup != nullptr)
+			lib_desc_->cleanup(lib_desc_->handle);
+		lib_desc_ = nullptr;
+		desc_ = nullptr;
+	}
+
+private:
+	bool read_bundle(const std::string& file) {
+		const std::string manifest = bundle_ + "manifest.ttl";
+		const bool ok = read_manifest(manifest, file, {}, bundle_info_);
+		for (const std::string& n : bundle_info_.notes)
+			rv_host_log("bundle: %s", n.c_str());
+		for (const std::string& w : bundle_info_.warnings)
+			rv_host_log("bundle: %s", w.c_str());
+
+		if (!ok) {
+			rv_host_log("can't read %s: LV2 plugins are described there",
+				manifest.c_str());
+			return false;
+		}
+		return true;
+	}
+
+	/// The plugins the manifest says are in this binary, in its order
+	std::vector<const subject_t*> this_binary() const {
+		std::vector<const subject_t*> out;
+		for (const subject_t& s : bundle_info_.subjects)
+			if (s.ours && !s.is_ui) out.push_back(&s);
+		return out;
+	}
+
+	/// The descriptor of plugin_, from lv2_descriptor or lv2_lib_descriptor
+	bool find_descriptor(host::SharedLib& lib) {
+		auto fn = (LV2_Descriptor_Function)lib.sym("lv2_descriptor");
+		auto lib_fn =
+			(LV2_Lib_Descriptor_Function)lib.sym("lv2_lib_descriptor");
+
+		if (fn == nullptr && lib_fn != nullptr) {
+			lib_desc_ = lib_fn(bundle_.c_str(),
+				features_.get(LOAD_RATE, LOAD_BLOCK, ATOM_SIZE));
+			rv_host_log("entry point: lv2_lib_descriptor @ %p -> %p",
+				(void*)lib_fn, (const void*)lib_desc_);
+		} else if (fn != nullptr)
+			rv_host_log("entry point: lv2_descriptor @ %p", (void*)fn);
+		else {
+			rv_host_log("neither lv2_descriptor nor lv2_lib_descriptor is "
+						"exported");
+			return false;
+		}
+
+		for (uint32_t i = 0; i < 1024; i++) {
+			const LV2_Descriptor* d =
+				fn != nullptr ? fn(i)
+				: lib_desc_	  ? lib_desc_->get_plugin(lib_desc_->handle, i)
+							  : nullptr;
+			if (d == nullptr) break;
+			if (d->URI == nullptr || plugin_->uri != d->URI) continue;
+
+			desc_ = d;
+			rv_host_log("descriptor %u @ %p: instantiate=%p run=%p", i,
+				(const void*)d, (void*)d->instantiate, (void*)d->run);
+			return true;
+		}
+
+		rv_host_log("no descriptor for %s", plugin_->uri.c_str());
+		return false;
+	}
+
+	void make_ports() {
+		for (const port_t& p : plugin_->ports) {
+			Port port;
+			port.info = &p;
+
+			if (p.kind == port_t::CONTROL) {
+				float lo, hi;
+				range_of(p, &lo, &hi);
+				port.value = std::isnan(p.def) ? lo : p.def;
+				if (p.dir == port_t::IN) controls_.push_back(ports_.size());
+			}
+
+			ports_.push_back(std::move(port));
+		}
+	}
+
+	/// Creates the instance and connects every port, with buffers for
+	/// @p max_block frames
+	bool instantiate(double rate, uint32_t max_block) {
+		host::step("instantiate");
+		const LV2_Feature* const* f = features_.get(rate, max_block, ATOM_SIZE);
+		handle_ = desc_->instantiate(desc_, rate, bundle_.c_str(), f);
+
+		rv_host_log(
+			"instantiate(%g Hz, \"%s\") -> %p", rate, bundle_.c_str(), handle_);
+		if (handle_ == nullptr) return false;
+
+		rate_ = rate;
+		max_block_ = max_block;
+		connect(max_block);
+
+		auto* w = (const LV2_Worker_Interface*)desc_->extension_data(
+			kWorkerInterface);
+		features_.worker().attach(handle_, w);
+
+		return true;
+	}
+
+	void connect(uint32_t frames) {
+		uint32_t n_in = 0, n_out = 0, n_cv = 0;
+
+		for (const Port& p : ports_) {
+			if (p.info->kind == port_t::AUDIO)
+				(p.info->dir == port_t::OUT ? n_out : n_in)++;
+			if (p.info->kind == port_t::CV) n_cv++;
+		}
+
+		ins_.resize(n_in, frames);
+		outs_.resize(n_out, frames);
+		cv_.resize(n_cv, frames);
+
+		uint32_t i_in = 0, i_out = 0, i_cv = 0;
+		for (Port& p : ports_) {
+			const port_t& i = *p.info;
+			void* data = nullptr;
+
+			switch (i.kind) {
+
+			case port_t::AUDIO:
+				p.signal = i.dir == port_t::OUT ? outs_.ptrs()[i_out++]
+												: ins_.ptrs()[i_in++];
+				data = p.signal;
+				break;
+
+			case port_t::CV:
+				p.signal = cv_.ptrs()[i_cv++];
+				data = p.signal;
+				break;
+
+			case port_t::CONTROL: data = &p.value; break;
+
+			default:
+				if (i.has(port_t::CONNECTION_OPTIONAL) &&
+					i.kind != port_t::ATOM)
+					break;
+
+				p.buffer.assign((std::max(i.min_size, ATOM_SIZE) + 7) / 8, 0);
+				data = p.buffer.data();
+
+				if (i.kind != port_t::ATOM)
+					rv_host_log("port %u %s: %s ports are not supported, "
+								"given a zeroed buffer",
+						i.index, i.symbol.c_str(), kind_name(i.kind));
+			}
+
+			desc_->connect_port(handle_, i.index, data);
+		}
+
+		reset_atoms();
+	}
+
+	void reset_atoms() {
+		const LV2_URID seq = features_.map(kAtomSequence);
+		const LV2_URID chunk = features_.map(kAtomChunk);
+
+		for (Port& p : ports_) {
+			if (p.info->kind != port_t::ATOM || p.buffer.empty()) continue;
+			auto* a = (LV2_Atom_Sequence*)p.buffer.data();
+
+			if (p.info->dir == port_t::OUT) {
+				a->atom.size = uint32_t(p.buffer.size() * 8 - sizeof(LV2_Atom));
+				a->atom.type = chunk;
+			} else {
+				a->atom.size = sizeof(LV2_Atom_Sequence_Body);
+				a->atom.type = seq;
+				a->body = {};
+			}
+		}
+	}
+
+	Port* control_in(uint32_t index) {
+		for (size_t c : controls_)
+			if (ports_[c].info->index == index) return &ports_[c];
+		return nullptr;
+	}
+
+	static bool logarithmic(const port_t& p, float lo, float hi) {
+		return p.has(port_t::LOGARITHMIC) && lo > 0 && hi > 0;
+	}
+
+	static double normalize(const port_t& p, float v) {
+		float lo, hi;
+		range_of(p, &lo, &hi);
+		if (hi <= lo) return 0;
+
+		const double n = logarithmic(p, lo, hi)
+							 ? std::log(v / lo) / std::log(hi / lo)
+							 : (v - lo) / double(hi - lo);
+		return std::clamp(n, 0.0, 1.0);
+	}
+
+	static float denormalize(const port_t& p, double n) {
+		float lo, hi;
+		range_of(p, &lo, &hi);
+		n = std::clamp(n, 0.0, 1.0);
+
+		double v = logarithmic(p, lo, hi) ? lo * std::pow(hi / lo, n)
+										  : lo + n * (hi - lo);
+		if (p.has(port_t::INTEGER) || p.has(port_t::TOGGLED) ||
+			p.has(port_t::ENUMERATION))
+			v = std::round(v);
+		if (p.has(port_t::TOGGLED)) v = v > 0 ? hi : lo;
+		return float(v);
+	}
+
+	void cleanup() {
+		deactivate();
+		features_.worker().attach(nullptr, nullptr);
+
+		if (handle_ != nullptr && desc_->cleanup != nullptr) {
+			desc_->cleanup(handle_);
+			rv_host_log("cleanup");
+		}
+
+		handle_ = nullptr;
+	}
+
+	std::string bundle_; ///< The directory, with its separator
+	bundle_t bundle_info_;
+	const subject_t* plugin_ = nullptr; ///< In bundle_info_
+
+	Features features_;
+	const LV2_Lib_Descriptor* lib_desc_ = nullptr;
+	const LV2_Descriptor* desc_ = nullptr;
+	LV2_Handle handle_ = nullptr;
+	double rate_ = 0;
+	uint32_t max_block_ = 0;
+	bool active_ = false;
+
+	std::vector<Port> ports_;	   ///< In the Turtle's index order
+	std::vector<size_t> controls_; ///< ports_ that are control inputs
+	host::Channels ins_, outs_, cv_;
+	host::ParamQueue pending_;
+	std::vector<host::ParamQueue::Change> changes_;
+};
+
+std::unique_ptr<host::PluginHost> create() {
+	return std::make_unique<Lv2Host>();
+}
+
+} // namespace
+
+const HostModule host_module = { Interface::LV2, &create };
+
+} // namespace rv::lv2
