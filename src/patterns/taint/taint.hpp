@@ -2,7 +2,7 @@
 
 #include "core/reverb.hpp"
 #include "cxx/rtti/hierarchy.hpp"
-#include "cxx/vtable/ctors.hpp"
+#include "cxx/objects/ctors.hpp"
 #include <pro.h>
 #include <typeinf.hpp>
 #include <vector>

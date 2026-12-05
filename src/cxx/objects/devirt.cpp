@@ -3,8 +3,8 @@
  * @brief Virtual call targets
  */
 #include "devirt.hpp"
-#include "layout.hpp"
-#include "model.hpp"
+#include "cxx/vtable/layout.hpp"
+#include "cxx/vtable/model.hpp"
 #include "core/log.hpp"
 #include "db/read.hpp"
 #include "decomp/ctree.hpp"
@@ -12,7 +12,7 @@
 #include "decomp/analysis.hpp"
 #include "decomp/returns.hpp"
 #include "decomp/stores.hpp"
-#include "hexrays.hpp"
+#include "cxx/objects/chain.hpp"
 #include <algorithm>
 #include <funcs.hpp>
 #include <set>

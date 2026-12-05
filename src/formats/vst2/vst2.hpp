@@ -1,7 +1,7 @@
 #pragma once
 
 #include "cxx/rtti/hierarchy.hpp"
-#include "cxx/vtable/ctors.hpp"
+#include "cxx/objects/ctors.hpp"
 #include <cstdint>
 #include <pro.h>
 

@@ -18,7 +18,7 @@
 #include <typeinf.hpp>
 #include "detect.hpp"
 #include "state.hpp"
-#include "cxx/vtable/reconstruct.hpp"
+#include "cxx/reconstruct.hpp"
 #include "frameworks/framework.hpp"
 #include "db/til/til.hpp"
 #include "frameworks/til.hpp"

@@ -7,7 +7,7 @@
  * their arguments
  */
 #include "walker.hpp"
-#include "cxx/vtable/devirt.hpp"
+#include "cxx/objects/devirt.hpp"
 #include <deque>
 #include <map>
 #include <set>

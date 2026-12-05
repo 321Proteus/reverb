@@ -3,10 +3,10 @@
  * @brief Pinned vtables and the reconstruction pipeline.
  */
 #include "reconstruct.hpp"
-#include "apply.hpp"
-#include "ctors.hpp"
+#include "cxx/vtable/apply.hpp"
+#include "cxx/objects/ctors.hpp"
 #include "core/log.hpp"
-#include "model.hpp"
+#include "cxx/vtable/model.hpp"
 #include <utility>
 #include <vector>
 
