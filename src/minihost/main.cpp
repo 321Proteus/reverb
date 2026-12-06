@@ -483,12 +483,34 @@ static void handle_command(const std::string& line) {
 				"unknown command '%s' ('help' lists them)", line.c_str());
 	}
 }
-
+#ifdef _WIN32
 static void command_thread() {
 	std::string line;
 	while (std::getline(std::cin, line))
 		handle_command(line);
 }
+#else
+
+static void command_thread() {
+	std::string line;
+	char buf[512];
+	for (;;) {
+		const ssize_t n = ::read(STDIN_FILENO, buf, sizeof(buf));
+		if (n < 0 && errno == EINTR) continue;
+		if (n <= 0) break;
+		for (ssize_t i = 0; i < n; i++) {
+			if (buf[i] != '\n') {
+				line += buf[i];
+				continue;
+			}
+			if (!line.empty() && line.back() == '\r') line.pop_back();
+			handle_command(line);
+			line.clear();
+		}
+	}
+	if (!line.empty()) handle_command(line);
+}
+#endif
 
 int main(int argc, char** argv) {
 	std::string path;
