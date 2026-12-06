@@ -10,12 +10,14 @@
 #include "formats/host.hpp"
 #include "abi.hpp"
 #include "features.hpp"
+#include "events.hpp"
 #include "state.hpp"
 #include "formats/lv2/bundle/manifest.hpp"
 #include "formats/lv2/bundle/uris.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -66,7 +68,12 @@ public:
 	Interface format() const override { return Interface::LV2; }
 
 	bool load(host::SharedLib& lib, const host::LoadOptions& opts) override {
-		const std::string& bin = opts.binary_path;
+
+		std::error_code ec;
+		const std::filesystem::path abs = std::filesystem::absolute(
+			std::filesystem::u8path(opts.binary_path), ec);
+		const std::string bin =
+			ec ? opts.binary_path : abs.lexically_normal().u8string();
 		const size_t sep = last_sep(bin);
 
 		bundle_ = sep == std::string::npos ? "./" : bin.substr(0, sep + 1);
@@ -94,6 +101,13 @@ public:
 
 		plugin_ = plugins[size_t(opts.class_index)];
 
+		// Its ports would stay unconnected, and run() would crash on them
+		if (plugin_->ports.empty()) {
+			rv_host_log("the Turtle gives %s no ports: not instantiated",
+				plugin_->uri.c_str());
+			return false;
+		}
+
 		host::step("entry");
 		if (!find_descriptor(lib)) return false;
 
@@ -112,6 +126,8 @@ public:
 		state_ =
 			(const LV2_State_Interface*)desc_->extension_data(kStateInterface);
 		make_ports();
+		events_ = std::make_unique<Events>(features_);
+		log_event_ports();
 
 		return instantiate(LOAD_RATE, LOAD_BLOCK);
 	}
@@ -181,6 +197,7 @@ public:
 		outs_.clear(b.frames);
 		cv_.clear(b.frames);
 		reset_atoms();
+		write_events(b);
 
 		desc_->run(handle_, b.frames);
 		features_.worker().respond();
@@ -474,6 +491,55 @@ private:
 		}
 	}
 
+	/// Which atom inputs get the transport and the notes
+	void log_event_ports() {
+		std::string time, midi;
+
+		for (const Port& p : ports_) {
+			const port_t& i = *p.info;
+			if (i.kind != port_t::ATOM || i.dir != port_t::IN) continue;
+
+			if (i.takes(port_t::TIME_POSITION))
+				time += (time.empty() ? "" : ", ") + i.symbol;
+			if (i.takes(port_t::MIDI_EVENTS))
+				midi += (midi.empty() ? "" : ", ") + i.symbol;
+		}
+
+		rv_host_log("transport to: %s; notes to: %s",
+			time.empty() ? "none" : time.c_str(),
+			midi.empty() ? "none" : midi.c_str());
+
+		takes_notes_ = !midi.empty();
+	}
+
+	/// The block's transport and notes, into the atom inputs that take them
+	void write_events(const host::Block& b) {
+		uint32_t dropped = 0;
+		for (Port& p : ports_) {
+			const port_t& i = *p.info;
+			if (i.kind != port_t::ATOM || i.dir != port_t::IN ||
+				p.buffer.empty())
+				continue;
+
+			const bool time = i.takes(port_t::TIME_POSITION);
+			const bool midi = i.takes(port_t::MIDI_EVENTS);
+			if (time || midi)
+				dropped += events_->write(p.buffer.data(),
+					uint32_t(p.buffer.size() * 8), b, time, midi);
+		}
+
+		if (dropped != 0 && !dropped_logged_) {
+			rv_host_log(
+				"%u event(s) didn't fit an atom input (logged once)", dropped);
+			dropped_logged_ = true;
+		}
+		if (b.num_notes != 0 && !takes_notes_ && !dropped_logged_) {
+			rv_host_log("notes dropped: no atom input supports "
+						"midi:MidiEvent (logged once)");
+			dropped_logged_ = true;
+		}
+	}
+
 	Port* control_in(const std::string& symbol) {
 		for (size_t c : controls_)
 			if (ports_[c].info->symbol == symbol) return &ports_[c];
@@ -532,6 +598,9 @@ private:
 	const subject_t* plugin_ = nullptr; ///< In bundle_info_
 
 	Features features_;
+	std::unique_ptr<Events> events_;
+	bool takes_notes_ = false;
+	bool dropped_logged_ = false; ///< Events lost, logged once
 	const LV2_Lib_Descriptor* lib_desc_ = nullptr;
 	const LV2_Descriptor* desc_ = nullptr;
 	LV2_Handle handle_ = nullptr;
