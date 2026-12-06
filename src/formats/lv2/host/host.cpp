@@ -126,6 +126,7 @@ public:
 		state_ =
 			(const LV2_State_Interface*)desc_->extension_data(kStateInterface);
 		make_ports();
+		route_audio();
 		events_ = std::make_unique<Events>(features_);
 		log_event_ports();
 
@@ -190,10 +191,10 @@ public:
 		for (const host::ParamQueue::Change& c : changes_)
 			if (Port* p = control_in(c.id)) p->value = float(c.value);
 
-		// The main input first, then the sidechain, then silence
+		// The main input, then the sidechain; the other inputs stay silent
 		ins_.clear(b.frames);
-		ins_.fill(b.main_in, b.frames, 0, 2);
-		ins_.fill(b.side_in, b.frames, 2, 4);
+		ins_.fill(b.main_in, b.frames, 0, n_main_in_);
+		ins_.fill(b.side_in, b.frames, n_main_in_, n_main_in_ + n_side_in_);
 		outs_.clear(b.frames);
 		cv_.clear(b.frames);
 		reset_atoms();
@@ -202,7 +203,7 @@ public:
 		desc_->run(handle_, b.frames);
 		features_.worker().respond();
 
-		outs_.copy_to(b.output, b.frames);
+		copy_main_out(b);
 		return outs_.peak(b.frames);
 	}
 
@@ -420,30 +421,27 @@ private:
 	}
 
 	void connect(uint32_t frames) {
-		uint32_t n_in = 0, n_out = 0, n_cv = 0;
-
-		for (const Port& p : ports_) {
-			if (p.info->kind == port_t::AUDIO)
-				(p.info->dir == port_t::OUT ? n_out : n_in)++;
+		uint32_t n_cv = 0;
+		for (const Port& p : ports_)
 			if (p.info->kind == port_t::CV) n_cv++;
-		}
 
-		ins_.resize(n_in, frames);
-		outs_.resize(n_out, frames);
+		ins_.resize(uint32_t(audio_ins_.size()), frames);
+		outs_.resize(uint32_t(audio_outs_.size()), frames);
 		cv_.resize(n_cv, frames);
 
-		uint32_t i_in = 0, i_out = 0, i_cv = 0;
+		for (size_t k = 0; k < audio_ins_.size(); k++)
+			ports_[audio_ins_[k]].signal = ins_.ptrs()[k];
+		for (size_t k = 0; k < audio_outs_.size(); k++)
+			ports_[audio_outs_[k]].signal = outs_.ptrs()[k];
+
+		uint32_t i_cv = 0;
 		for (Port& p : ports_) {
 			const port_t& i = *p.info;
 			void* data = nullptr;
 
 			switch (i.kind) {
 
-			case port_t::AUDIO:
-				p.signal = i.dir == port_t::OUT ? outs_.ptrs()[i_out++]
-												: ins_.ptrs()[i_in++];
-				data = p.signal;
-				break;
+			case port_t::AUDIO: data = p.signal; break;
 
 			case port_t::CV:
 				p.signal = cv_.ptrs()[i_cv++];
@@ -489,6 +487,95 @@ private:
 				a->body = {};
 			}
 		}
+	}
+
+	/**
+	 * @brief Orders the audio ports into channels: the inputs as main,
+	 * sidechain, then the rest (silent)
+	 */
+	void route_audio() {
+		std::vector<size_t> main_in, side_in, rest_in, main_out, rest_out;
+
+		for (size_t k = 0; k < ports_.size(); k++) {
+			const port_t& i = *ports_[k].info;
+			if (i.kind != port_t::AUDIO) continue;
+
+			const bool side = i.has(port_t::SIDE_CHAIN);
+			if (i.dir == port_t::IN) {
+				const std::string& m = plugin_->main_input;
+				(side							? side_in
+					: m.empty() || i.group == m ? main_in
+												: rest_in)
+					.push_back(k);
+			} else if (i.dir == port_t::OUT) {
+				const std::string& m = plugin_->main_output;
+				(!side && (m.empty() || i.group == m) ? main_out : rest_out)
+					.push_back(k);
+			}
+		}
+
+		// A main group without ports
+		auto fallback = [this](std::vector<size_t>& main,
+							std::vector<size_t>& rest) {
+			if (!main.empty()) return;
+
+			for (size_t k : rest)
+				if (!ports_[k].info->has(port_t::SIDE_CHAIN)) main.push_back(k);
+
+			rest.erase(std::remove_if(rest.begin(), rest.end(),
+						   [&](size_t k) {
+							   return !ports_[k].info->has(port_t::SIDE_CHAIN);
+						   }),
+				rest.end());
+		};
+
+		fallback(main_in, rest_in);
+		fallback(main_out, rest_out);
+
+		auto by_channel = [this](std::vector<size_t>& v) {
+			auto rank = [this](size_t k) {
+				const port_t::channel_t c = ports_[k].info->channel;
+				return c == port_t::LEFT ? 0 : c == port_t::RIGHT ? 1 : 2;
+			};
+			std::stable_sort(v.begin(), v.end(),
+				[&](size_t a, size_t b) { return rank(a) < rank(b); });
+		};
+
+		by_channel(main_in);
+		by_channel(side_in);
+		by_channel(main_out);
+
+		n_main_in_ = uint32_t(main_in.size());
+		n_side_in_ = uint32_t(side_in.size());
+		n_main_out_ = uint32_t(main_out.size());
+
+		audio_ins_ = main_in;
+		audio_ins_.insert(audio_ins_.end(), side_in.begin(), side_in.end());
+		audio_ins_.insert(audio_ins_.end(), rest_in.begin(), rest_in.end());
+		audio_outs_ = main_out;
+		audio_outs_.insert(audio_outs_.end(), rest_out.begin(), rest_out.end());
+
+		auto names = [this](const std::vector<size_t>& v) {
+			std::string s;
+			for (size_t k : v)
+				s += (s.empty() ? "" : ", ") + ports_[k].info->symbol;
+			return s.empty() ? std::string("none") : s;
+		};
+		rv_host_log("audio in: main %s; sidechain %s; silent %s",
+			names(main_in).c_str(), names(side_in).c_str(),
+			names(rest_in).c_str());
+		rv_host_log("audio out: main %s; not heard %s", names(main_out).c_str(),
+			names(rest_out).c_str());
+	}
+
+	/// Mono to both sides
+	void copy_main_out(const host::Block& b) {
+		if (n_main_out_ == 0) return;
+
+		const float* l = outs_.ptrs()[0];
+		const float* r = n_main_out_ > 1 ? outs_.ptrs()[1] : l;
+		std::copy(l, l + b.frames, b.output[0]);
+		std::copy(r, r + b.frames, b.output[1]);
 	}
 
 	/// Which atom inputs get the transport and the notes
@@ -613,6 +700,9 @@ private:
 	std::vector<Port> ports_;	   ///< In the Turtle's index order
 	std::vector<size_t> controls_; ///< ports_ that are control inputs
 	host::Channels ins_, outs_, cv_;
+	/// ports_ of the audio channels, in ins_ and outs_ order (route_audio)
+	std::vector<size_t> audio_ins_, audio_outs_;
+	uint32_t n_main_in_ = 0, n_side_in_ = 0, n_main_out_ = 0;
 	host::ParamQueue pending_;
 	std::vector<host::ParamQueue::Change> changes_;
 };

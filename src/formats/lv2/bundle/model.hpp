@@ -36,7 +36,9 @@ struct port_t {
 		TOGGLED = 2,			 ///< lv2:toggled
 		ENUMERATION = 4,		 ///< lv2:enumeration
 		CONNECTION_OPTIONAL = 8, ///< lv2:connectionOptional
-		LOGARITHMIC = 16		 ///< port-props:logarithmic
+		LOGARITHMIC = 16,		 ///< port-props:logarithmic
+		/// lv2:isSideChain, or in a group that is pg:sideChainOf another
+		SIDE_CHAIN = 32
 	};
 	uint8_t props = 0;
 
@@ -50,6 +52,12 @@ struct port_t {
 		TIME_POSITION = 2 ///< time:Position
 	};
 	uint8_t supports = 0;
+
+	/// Audio ports: pg:group, the group's IRI (or blank node label)
+	std::string group;
+	/// lv2:designation, the channel in its group
+	enum channel_t : uint8_t { CH_OTHER, LEFT, RIGHT };
+	channel_t channel = CH_OTHER;
 
 	bool has(prop_t p) const { return (props & p) != 0; }
 	bool takes(supports_t s) const { return (supports & s) != 0; }
@@ -70,6 +78,8 @@ struct subject_t {
 
 	// For hosting, not stored by REverb
 	std::string name;				   ///< doap:name
+	std::string main_input;			   ///< pg:mainInput, a port group
+	std::string main_output;		   ///< pg:mainOutput, a port group
 	std::vector<std::string> required; ///< lv2:requiredFeature
 	std::vector<std::string> optional; ///< lv2:optionalFeature
 };

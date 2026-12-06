@@ -15,6 +15,7 @@ const std::string ATOM = "http://lv2plug.in/ns/ext/atom#";
 const std::string EV = "http://lv2plug.in/ns/ext/event#";
 const std::string RSZ = "http://lv2plug.in/ns/ext/resize-port#";
 const std::string PPROPS = "http://lv2plug.in/ns/ext/port-props#";
+const std::string PG = "http://lv2plug.in/ns/ext/port-groups#";
 const std::string MIDI_EVENT = "http://lv2plug.in/ns/ext/midi#MidiEvent";
 const std::string TIME_POSITION = "http://lv2plug.in/ns/ext/time#Position";
 const std::string DOAP_NAME = "http://usefulinc.com/ns/doap#name";
@@ -132,6 +133,19 @@ std::vector<port_t> read_ports(
 				pt.props |= port_t::CONNECTION_OPTIONAL;
 			else if (v == ns::PPROPS + "logarithmic")
 				pt.props |= port_t::LOGARITHMIC;
+			else if (v == ns::LV2 + "isSideChain")
+				pt.props |= port_t::SIDE_CHAIN;
+		}
+
+		if (const ttl::term_t* gr = g.object(*p, ns::PG + "group")) {
+			pt.group = gr->value;
+			if (g.object(*gr, ns::PG + "sideChainOf") != nullptr)
+				pt.props |= port_t::SIDE_CHAIN;
+		}
+		if (const ttl::term_t* d = g.object(*p, ns::LV2 + "designation")) {
+			if (d->value == ns::PG + "left") pt.channel = port_t::LEFT;
+			else if (d->value == ns::PG + "right")
+				pt.channel = port_t::RIGHT;
 		}
 
 		pt.def = number(g, *p, ns::LV2 + "default");
@@ -240,6 +254,11 @@ bool read_manifest(const std::string& manifest, const std::string& binary,
 			s.uis = iris(g, nodes[k], ns::UI + "ui");
 			s.ports = read_ports(g, nodes[k]);
 			s.name = pick_literal(g, nodes[k], ns::DOAP_NAME);
+			if (const ttl::term_t* m = g.object(nodes[k], ns::PG + "mainInput"))
+				s.main_input = m->value;
+			if (const ttl::term_t* m =
+					g.object(nodes[k], ns::PG + "mainOutput"))
+				s.main_output = m->value;
 			s.required = iris(g, nodes[k], ns::LV2 + "requiredFeature");
 			s.optional = iris(g, nodes[k], ns::LV2 + "optionalFeature");
 			continue;
