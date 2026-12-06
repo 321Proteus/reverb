@@ -6,7 +6,6 @@
 #include "formats/vst2/vst2.hpp"
 #include "formats/vst3/vst3.hpp"
 #include "formats/clap/clap.hpp"
-#include "clap_types_embed.h"
 #include "formats/lv2/lv2.hpp"
 #include "core/reverb.hpp"
 #include <iterator>

@@ -32,6 +32,11 @@ target_include_directories(reverb PRIVATE
     ${RV_GENERATED_DIR}
 )
 
+set_target_properties(reverb PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+)
+
 # A folder of its own in plugins/, as an hcli install makes it: the plugin,
 # the minihost and the Qt module, with the ida-plugin.json IDA loads it by.
 # $<1:...> keeps multi-config generators from adding a Release/ level.
