@@ -44,7 +44,15 @@ struct port_t {
 	float def = NAN, min = NAN, max = NAN;
 	uint32_t min_size = 0; ///< Atom ports: rsz:minimumSize, 0 if unset
 
+	/// Atom ports: atom:supports
+	enum supports_t : uint8_t {
+		MIDI_EVENTS = 1,  ///< midi:MidiEvent
+		TIME_POSITION = 2 ///< time:Position
+	};
+	uint8_t supports = 0;
+
 	bool has(prop_t p) const { return (props & p) != 0; }
+	bool takes(supports_t s) const { return (supports & s) != 0; }
 };
 
 /** @brief A plugin or UI of the manifest: a subject with a binary */

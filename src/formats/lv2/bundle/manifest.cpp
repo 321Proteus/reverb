@@ -15,6 +15,8 @@ const std::string ATOM = "http://lv2plug.in/ns/ext/atom#";
 const std::string EV = "http://lv2plug.in/ns/ext/event#";
 const std::string RSZ = "http://lv2plug.in/ns/ext/resize-port#";
 const std::string PPROPS = "http://lv2plug.in/ns/ext/port-props#";
+const std::string MIDI_EVENT = "http://lv2plug.in/ns/ext/midi#MidiEvent";
+const std::string TIME_POSITION = "http://lv2plug.in/ns/ext/time#Position";
 const std::string DOAP_NAME = "http://usefulinc.com/ns/doap#name";
 const std::string RDF_TYPE = ttl::ns::RDF_TYPE;
 } // namespace ns
@@ -137,6 +139,12 @@ std::vector<port_t> read_ports(
 		pt.max = number(g, *p, ns::LV2 + "maximum");
 
 		long long sz;
+		for (const ttl::term_t* t : g.objects(*p, ns::ATOM + "supports")) {
+			if (t->value == ns::MIDI_EVENT) pt.supports |= port_t::MIDI_EVENTS;
+			else if (t->value == ns::TIME_POSITION)
+				pt.supports |= port_t::TIME_POSITION;
+		}
+
 		const ttl::term_t* ms = g.object(*p, ns::RSZ + "minimumSize");
 		if (ms != nullptr && ttl::as_int(*ms, sz) && sz > 0)
 			pt.min_size = uint32_t(sz);
