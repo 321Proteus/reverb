@@ -142,6 +142,22 @@ struct LV2_Atom {
 	uint32_t type;
 };
 
+struct LV2_Atom_Event {
+	int64_t frames; ///< Time stamp, in frames from the start of the block
+	LV2_Atom body;
+};
+
+struct LV2_Atom_Object_Body {
+	uint32_t id;
+	uint32_t otype;
+};
+
+struct LV2_Atom_Property_Body {
+	uint32_t key;
+	uint32_t context;
+	LV2_Atom value;
+};
+
 struct LV2_Atom_Sequence_Body {
 	uint32_t unit;
 	uint32_t pad;
@@ -177,6 +193,21 @@ constexpr const char* kAtomInt = RV_LV2_NS "ext/atom#Int";
 constexpr const char* kAtomFloat = RV_LV2_NS "ext/atom#Float";
 constexpr const char* kAtomSequence = RV_LV2_NS "ext/atom#Sequence";
 constexpr const char* kAtomChunk = RV_LV2_NS "ext/atom#Chunk";
+constexpr const char* kAtomLong = RV_LV2_NS "ext/atom#Long";
+constexpr const char* kAtomDouble = RV_LV2_NS "ext/atom#Double";
+constexpr const char* kAtomObject = RV_LV2_NS "ext/atom#Object";
+
+constexpr const char* kMidiEvent = RV_LV2_NS "ext/midi#MidiEvent";
+
+constexpr const char* kTimePosition = RV_LV2_NS "ext/time#Position";
+constexpr const char* kTimeFrame = RV_LV2_NS "ext/time#frame";
+constexpr const char* kTimeSpeed = RV_LV2_NS "ext/time#speed";
+constexpr const char* kTimeBar = RV_LV2_NS "ext/time#bar";
+constexpr const char* kTimeBarBeat = RV_LV2_NS "ext/time#barBeat";
+constexpr const char* kTimeBeat = RV_LV2_NS "ext/time#beat";
+constexpr const char* kTimeBeatUnit = RV_LV2_NS "ext/time#beatUnit";
+constexpr const char* kTimeBeatsPerBar = RV_LV2_NS "ext/time#beatsPerBar";
+constexpr const char* kTimeBeatsPerMinute = RV_LV2_NS "ext/time#beatsPerMinute";
 
 constexpr const char* kLogError = RV_LV2_NS "ext/log#Error";
 constexpr const char* kLogWarning = RV_LV2_NS "ext/log#Warning";

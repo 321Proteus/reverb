@@ -1,5 +1,7 @@
 target_sources(reverb-minihost PRIVATE
     abi.hpp
+    events.cpp
+    events.hpp
     features.cpp
     features.hpp
     host.cpp
