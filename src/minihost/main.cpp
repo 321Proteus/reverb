@@ -145,7 +145,7 @@ static void usage(const char* argv0) {
 		"usage: %s --format F [options] <plugin>\n"
 		"  <plugin>     the plugin bundle, or the module itself\n"
 		"               (the bundle is found from a binary inside one)\n"
-		"  --format F   vst2 | vst3 | clap\n"
+		"  --format F   vst2 | vst3 | clap | lv2\n"
 		"  --class N    which plugin of a multi-plugin module (default 0)\n"
 		"  --exit       unload once loaded, or once --blocks are run (test)\n"
 		"\n"
