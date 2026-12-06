@@ -268,20 +268,21 @@ static void maybe_compress(const char* file) {
 
 	// Works if til names have nothing a form would parse (no ~ < > :).
 	qstring form;
+	// IDA does not wrap form text, so keep lines short; hints must not
+	// contain ':' (it ends the field).
 	form.sprnt("STARTITEM 0\n"
-			   "BUTTON YES OK\n"
+			   "BUTTON YES* OK\n"
 			   "BUTTON CANCEL Cancel\n"
 			   "REverb: compress the type libraries\n\n"
-			   "REverb's type libraries are stored uncompressed "
+			   "The type libraries are stored uncompressed\n"
 			   "(about 2 GB if you extracted all of them).\n"
-			   "Compressed in place, their contents do not change, "
-			   "they only get about 8 times smaller.\n\n"
-			   "<#Takes a few minutes. Remembered: libraries "
-			   "installed later are compressed too#Compress ~a~ll "
-			   "of them now:R>\n"
+			   "Compressing them in place does not change their\n"
+			   "contents, they only get about 8 times smaller.\n\n"
+			   "<#Takes a few minutes. Libraries installed later "
+			   "are compressed too#Compress ~a~ll of them now:R>\n"
 			   "<#Takes a second or two. Asked again for the next "
 			   "one#Compress only ~t~his one (%s):R>\n"
-			   "<#Remembered#~D~on't compress:R>>\n",
+			   "<#Remembered#~D~on't compress:R>>\n\n",
 		qbasename(file));
 
 	ushort sel = 0;
