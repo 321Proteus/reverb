@@ -65,6 +65,14 @@ std::unique_ptr<Window> create_window(
 	const std::string& title, int width, int height, std::string* error);
 
 /**
+ * @brief Makes @p child (an NSView*, HWND or X11 Window id, as @p parent's
+ * handle) a child of @p parent if it isn't one yet, and shows it: for
+ * editors that give their widget to the host to embed (LV2)
+ * @param[out] width, height its size, 0 if it can't be told
+ */
+void embed_child(const Parent& parent, void* child, int* width, int* height);
+
+/**
  * @brief Runs the main thread's events, timers and watched descriptors for
  * about @p ms milliseconds
  */

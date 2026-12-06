@@ -38,6 +38,9 @@ public:
 	/// Whether get() includes the feature @p uri
 	bool provides(const std::string& uri) const;
 
+	/// The feature @p uri of the last get(), or null
+	const abi::LV2_Feature* find(const char* uri) const;
+
 private:
 	std::mutex mutex_;
 	std::deque<std::string> uris_; ///< URID - 1 -> URI, stable addresses

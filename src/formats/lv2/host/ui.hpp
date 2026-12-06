@@ -1,0 +1,102 @@
+#pragma once
+/**
+ * @file ui.hpp
+ * @brief The plugin's editor: an LV2 UI, in a binary of its own next to the
+ * plugin's, embedded into the minihost's editor window
+ *
+ * The UI only talks to the plugin through ports: it writes them with the
+ * write function, and the host tells it of their values with port_event().
+ */
+#include "abi.hpp"
+#include "formats/lv2/bundle/model.hpp"
+#include "minihost/platform.hpp"
+#include <functional>
+#include <string>
+
+namespace rv::host::gui {
+struct Parent;
+}
+
+namespace rv::lv2 {
+
+class Features;
+
+class Ui {
+public:
+	/// What the UI writes to port @p index: its write function's arguments
+	using WriteFn = std::function<void(
+		uint32_t index, uint32_t size, uint32_t protocol, const void* buffer)>;
+
+	Ui(Features& features, WriteFn on_write);
+	~Ui();
+	Ui(const Ui&) = delete;
+	Ui& operator=(const Ui&) = delete;
+
+	/**
+	 * @brief Picks the UI of @p plugin that the minihost can embed: one of
+	 * its ui:ui, of this OS's toolkit, with a binary in @p bu. Logs which
+	 * @param bundle_dir the bundle's path, with a trailing separator
+	 * @return false if there is none
+	 */
+	bool find(const bundle_t& bu, const subject_t& plugin,
+		const std::string& bundle_dir);
+
+	bool found() const { return ui_ != nullptr; }
+	bool is_open() const { return handle_ != nullptr; }
+
+	/**
+	 * @brief Loads the UI's binary (once) and creates the UI in @p parent,
+	 * for the plugin @p desc's instance @p instance
+	 * @param[out] width, height its size, when it tells
+	 * @return false, after logging why, if it didn't open
+	 */
+	bool open(const host::gui::Parent& parent, const abi::LV2_Descriptor* desc,
+		abi::LV2_Handle instance, int* width, int* height);
+
+	/// Calls port_event(): the value of port @p index changed
+	void port_event(
+		uint32_t index, uint32_t size, uint32_t protocol, const void* buffer);
+
+	/// Runs the UI's idle interface: false once the UI asks to be closed
+	bool idle();
+
+	/// Destroys the UI; its binary stays loaded until unload()
+	void close();
+
+	/// Closes it, and unloads its binary
+	void unload();
+
+private:
+	bool load_binary();
+
+	static void write(abi::LV2UI_Controller controller, uint32_t port_index,
+		uint32_t buffer_size, uint32_t port_protocol, const void* buffer);
+	static int resize(abi::LV2UI_Feature_Handle handle, int width, int height);
+	static uint32_t port_index(
+		abi::LV2UI_Feature_Handle handle, const char* symbol);
+	static void touch(
+		abi::LV2UI_Feature_Handle handle, uint32_t port_index, bool grabbed);
+
+	Features& features_;
+	WriteFn on_write_;
+
+	const subject_t* ui_ = nullptr;		 ///< In the bundle
+	const subject_t* plugin_ = nullptr;	 ///< Its plugin
+	std::string bundle_dir_;
+
+	host::SharedLib lib_;
+	const abi::LV2UI_Descriptor* desc_ = nullptr;
+	abi::LV2UI_Handle handle_ = nullptr;
+	const abi::LV2UI_Idle_Interface* idle_ = nullptr;
+	const abi::LV2UI_Show_Interface* show_ = nullptr;
+
+	// What the features point to
+	abi::LV2UI_Resize resize_;
+	abi::LV2UI_Port_Map port_map_;
+	abi::LV2UI_Touch touch_;
+	abi::LV2_Extension_Data_Feature data_access_;
+	abi::LV2_Feature feats_[11];
+	const abi::LV2_Feature* list_[12] = {};
+};
+
+} // namespace rv::lv2

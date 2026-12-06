@@ -171,6 +171,24 @@ std::unique_ptr<Window> create_window(
 	return std::make_unique<Win32Window>(hwnd);
 }
 
+void embed_child(const Parent& parent, void* child, int* width, int* height) {
+	HWND hwnd = (HWND)child;
+	HWND into = (HWND)parent.handle;
+	if (GetParent(hwnd) != into) {
+		const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+		SetWindowLongPtrW(hwnd, GWL_STYLE, (style & ~WS_POPUP) | WS_CHILD);
+		SetParent(hwnd, into);
+		SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+			SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+	}
+	ShowWindow(hwnd, SW_SHOWNA);
+
+	RECT r{};
+	const bool sized = GetClientRect(hwnd, &r) != 0;
+	*width = sized ? int(r.right - r.left) : 0;
+	*height = sized ? int(r.bottom - r.top) : 0;
+}
+
 bool watch_fd(int, uint32_t, std::function<void(int, uint32_t)>) {
 	return false;
 }

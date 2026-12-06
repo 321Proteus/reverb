@@ -104,6 +104,21 @@ std::unique_ptr<Window> create_window(const std::string &title, int width,
 
 const char *init_process() { return nullptr; }
 
+void embed_child(const Parent &parent, void *child, int *width, int *height) {
+  @autoreleasepool {
+    NSView *view = (NSView *)child;
+    NSView *into = (NSView *)parent.handle;
+    if ([view superview] != into) {
+      [view removeFromSuperview];
+      [into addSubview:view];
+    }
+    [view setHidden:NO];
+    const NSSize size = [view frame].size;
+    *width = int(size.width);
+    *height = int(size.height);
+  }
+}
+
 bool watch_fd(int, uint32_t, std::function<void(int, uint32_t)>) {
   return false;
 }

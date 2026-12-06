@@ -7,6 +7,8 @@ target_sources(reverb-minihost PRIVATE
     host.cpp
     state.cpp
     state.hpp
+    ui.cpp
+    ui.hpp
     worker.cpp
     worker.hpp
 )

@@ -110,4 +110,11 @@ bool Features::provides(const std::string& uri) const {
 	return false;
 }
 
+const LV2_Feature* Features::find(const char* uri) const {
+	for (const LV2_Feature* const* f = list_; *f != nullptr; f++)
+		if (std::strcmp(uri, (*f)->URI) == 0) return *f;
+
+	return nullptr;
+}
+
 } // namespace rv::lv2

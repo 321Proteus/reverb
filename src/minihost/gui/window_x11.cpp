@@ -77,6 +77,13 @@ struct Xlib {
 	int (*ConnectionNumber)(Display*);
 	int (*ResizeWindow)(Display*, XWindow, unsigned, unsigned);
 	XErrorHandler (*SetErrorHandler)(XErrorHandler);
+	int (*ReparentWindow)(Display*, XWindow, XWindow, int, int);
+	int (*MapWindow)(Display*, XWindow);
+	int (*GetGeometry)(Display*, XWindow, XWindow*, int*, int*, unsigned*,
+		unsigned*, unsigned*, unsigned*);
+	int (*QueryTree)(Display*, XWindow, XWindow*, XWindow*, XWindow**,
+		unsigned*);
+	int (*Free)(void*);
 };
 
 Xlib x;
@@ -135,7 +142,11 @@ bool open_display(std::string* error) {
 			{ &x.Flush, "XFlush" },
 			{ &x.ConnectionNumber, "XConnectionNumber" },
 			{ &x.ResizeWindow, "XResizeWindow" },
-			{ &x.SetErrorHandler, "XSetErrorHandler" } };
+			{ &x.SetErrorHandler, "XSetErrorHandler" },
+			{ &x.ReparentWindow, "XReparentWindow" },
+			{ &x.MapWindow, "XMapWindow" },
+			{ &x.GetGeometry, "XGetGeometry" },
+			{ &x.QueryTree, "XQueryTree" }, { &x.Free, "XFree" } };
 
 		for (const Sym& s : syms) {
 			void* p = dlsym(lib, s.name);
@@ -232,6 +243,30 @@ uint32_t fd_flags(short revents) {
 } // namespace
 
 const char* init_process() { return nullptr; }
+
+void embed_child(const Parent& parent, void* child, int* width, int* height) {
+	*width = *height = 0;
+	if (g_display == nullptr) return;
+
+	const XWindow w = XWindow(uintptr_t(child));
+	const XWindow into = XWindow(uintptr_t(parent.handle));
+
+	XWindow root = 0, up = 0, *kids = nullptr;
+	unsigned n = 0;
+	if (x.QueryTree(g_display, w, &root, &up, &kids, &n) != 0 && kids)
+		x.Free(kids);
+	if (up != into) x.ReparentWindow(g_display, w, into, 0, 0);
+	x.MapWindow(g_display, w);
+
+	int px = 0, py = 0;
+	unsigned cw = 0, ch = 0, border = 0, depth = 0;
+	if (x.GetGeometry(g_display, w, &root, &px, &py, &cw, &ch, &border,
+			&depth) != 0) {
+		*width = int(cw);
+		*height = int(ch);
+	}
+	x.Flush(g_display);
+}
 
 std::unique_ptr<Window> create_window(
 	const std::string& title, int width, int height, std::string* error) {

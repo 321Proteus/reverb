@@ -168,6 +168,58 @@ struct LV2_Atom_Sequence {
 	LV2_Atom_Sequence_Body body;
 };
 
+typedef void* LV2UI_Widget;
+typedef void* LV2UI_Handle;
+typedef void* LV2UI_Controller;
+typedef void* LV2UI_Feature_Handle;
+
+typedef void (*LV2UI_Write_Function)(LV2UI_Controller controller,
+	uint32_t port_index, uint32_t buffer_size, uint32_t port_protocol,
+	const void* buffer);
+
+struct LV2UI_Descriptor {
+	const char* URI;
+	LV2UI_Handle (*instantiate)(const LV2UI_Descriptor* descriptor,
+		const char* plugin_uri, const char* bundle_path,
+		LV2UI_Write_Function write_function, LV2UI_Controller controller,
+		LV2UI_Widget* widget, const LV2_Feature* const* features);
+	void (*cleanup)(LV2UI_Handle ui);
+	void (*port_event)(LV2UI_Handle ui, uint32_t port_index,
+		uint32_t buffer_size, uint32_t format, const void* buffer);
+	const void* (*extension_data)(const char* uri);
+};
+
+typedef const LV2UI_Descriptor* (*LV2UI_DescriptorFunction)(uint32_t index);
+
+struct LV2UI_Resize {
+	LV2UI_Feature_Handle handle;
+	int (*ui_resize)(LV2UI_Feature_Handle handle, int width, int height);
+};
+
+struct LV2UI_Port_Map {
+	LV2UI_Feature_Handle handle;
+	uint32_t (*port_index)(LV2UI_Feature_Handle handle, const char* symbol);
+};
+
+struct LV2UI_Touch {
+	LV2UI_Feature_Handle handle;
+	void (*touch)(LV2UI_Feature_Handle handle, uint32_t port_index,
+		bool grabbed);
+};
+
+struct LV2UI_Idle_Interface {
+	int (*idle)(LV2UI_Handle ui);
+};
+
+struct LV2UI_Show_Interface {
+	int (*show)(LV2UI_Handle ui);
+	int (*hide)(LV2UI_Handle ui);
+};
+
+struct LV2_Extension_Data_Feature {
+	const void* (*data_access)(const char* uri);
+};
+
 // The URIs
 
 #define RV_LV2_NS "http://lv2plug.in/ns/"
@@ -208,6 +260,17 @@ constexpr const char* kTimeBeat = RV_LV2_NS "ext/time#beat";
 constexpr const char* kTimeBeatUnit = RV_LV2_NS "ext/time#beatUnit";
 constexpr const char* kTimeBeatsPerBar = RV_LV2_NS "ext/time#beatsPerBar";
 constexpr const char* kTimeBeatsPerMinute = RV_LV2_NS "ext/time#beatsPerMinute";
+
+constexpr const char* kUiParent = RV_LV2_NS "extensions/ui#parent";
+constexpr const char* kUiResize = RV_LV2_NS "extensions/ui#resize";
+constexpr const char* kUiPortMap = RV_LV2_NS "extensions/ui#portMap";
+constexpr const char* kUiTouch = RV_LV2_NS "extensions/ui#touch";
+constexpr const char* kUiIdleInterface =
+	RV_LV2_NS "extensions/ui#idleInterface";
+constexpr const char* kUiShowInterface =
+	RV_LV2_NS "extensions/ui#showInterface";
+constexpr const char* kInstanceAccess = RV_LV2_NS "ext/instance-access";
+constexpr const char* kDataAccess = RV_LV2_NS "ext/data-access";
 
 constexpr const char* kLogError = RV_LV2_NS "ext/log#Error";
 constexpr const char* kLogWarning = RV_LV2_NS "ext/log#Warning";

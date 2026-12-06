@@ -12,6 +12,9 @@
 #include "features.hpp"
 #include "events.hpp"
 #include "state.hpp"
+#include "ui.hpp"
+#include "minihost/gui/editor.hpp"
+#include "minihost/gui/gui.hpp"
 #include "formats/lv2/bundle/manifest.hpp"
 #include "formats/lv2/bundle/uris.hpp"
 #include <algorithm>
@@ -130,10 +133,23 @@ public:
 		events_ = std::make_unique<Events>(features_);
 		log_event_ports();
 
+		ui_ = std::make_unique<Ui>(features_,
+			[this](uint32_t index, uint32_t size, uint32_t protocol,
+				const void*) { on_ui_write(index, size, protocol); });
+		ui_->find(bundle_info_, *plugin_, bundle_);
+
 		return instantiate(LOAD_RATE, LOAD_BLOCK);
 	}
 
-	void idle() override { features_.worker().work(); }
+	void idle() override {
+		features_.worker().work();
+
+		// The UI asked to be closed
+		if (ui_ && ui_->is_open() && !ui_->idle()) {
+			rv_host_log("the UI asks to close");
+			host::close_editor_window(*this);
+		}
+	}
 
 	void describe() const override {
 		if (plugin_ == nullptr) return;
@@ -164,6 +180,12 @@ public:
 		if (s.sample_rate != rate_ || s.block_size > max_block_) {
 			rv_host_log("instantiating again at %g Hz, %u frames",
 				s.sample_rate, s.block_size);
+
+			// It may hold the instance (instance-access)
+			if (ui_ && ui_->is_open()) {
+				rv_host_log("the UI closes with the instance");
+				host::close_editor_window(*this);
+			}
 
 			// The control values are the host's, the properties carried over
 			State st;
@@ -311,7 +333,21 @@ public:
 		return true;
 	}
 
+	bool has_editor() const override { return ui_ && ui_->found(); }
+
+	bool open_editor(
+		const host::gui::Parent& parent, int* width, int* height) override {
+		if (!ui_ || handle_ == nullptr) return false;
+
+		return ui_->open(parent, desc_, handle_, width, height);
+	}
+
+	void close_editor() override {
+		if (ui_) ui_->close();
+	}
+
 	void unload() override {
+		if (ui_) ui_->unload();
 		cleanup();
 		state_ = nullptr;
 		if (lib_desc_ != nullptr && lib_desc_->cleanup != nullptr)
@@ -578,6 +614,16 @@ private:
 		std::copy(r, r + b.frames, b.output[1]);
 	}
 
+	/// A port write from the UI: not passed on to the plugin yet
+	void on_ui_write(uint32_t index, uint32_t size, uint32_t protocol) {
+		if (ui_writes_logged_) return;
+
+		rv_host_log("UI writes port %u (%u bytes, protocol %u): UI writes "
+					"aren't passed on yet",
+			index, size, protocol);
+		ui_writes_logged_ = true;
+	}
+
 	/// Which atom inputs get the transport and the notes
 	void log_event_ports() {
 		std::string time, midi;
@@ -686,6 +732,8 @@ private:
 
 	Features features_;
 	std::unique_ptr<Events> events_;
+	std::unique_ptr<Ui> ui_;
+	bool ui_writes_logged_ = false;
 	bool takes_notes_ = false;
 	bool dropped_logged_ = false; ///< Events lost, logged once
 	const LV2_Lib_Descriptor* lib_desc_ = nullptr;
