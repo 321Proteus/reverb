@@ -53,11 +53,14 @@ private:
 
 } // namespace
 
-Sequence::Sequence(void* buf, uint32_t capacity, LV2_URID sequence_type)
-	: seq_((LV2_Atom_Sequence*)buf), capacity_(capacity) {
-	seq_->atom.type = sequence_type;
-	seq_->atom.size = sizeof(LV2_Atom_Sequence_Body);
-	seq_->body = {}; // unit 0: time stamps in frames
+Sequence::Sequence(void* buf, uint32_t capacity)
+	: seq_((LV2_Atom_Sequence*)buf), capacity_(capacity) {}
+
+void Sequence::start(void* buf, LV2_URID sequence_type) {
+	auto* seq = (LV2_Atom_Sequence*)buf;
+	seq->atom.type = sequence_type;
+	seq->atom.size = sizeof(LV2_Atom_Sequence_Body);
+	seq->body = {};
 }
 
 bool Sequence::add(
@@ -76,7 +79,6 @@ bool Sequence::add(
 }
 
 Events::Events(Features& f) {
-	sequence_ = f.map(kAtomSequence);
 	object_ = f.map(kAtomObject);
 	midi_event_ = f.map(kMidiEvent);
 	long_ = f.map(kAtomLong);
@@ -115,7 +117,7 @@ bool Events::position(Sequence& seq, const host::Block& b) const {
 
 uint32_t Events::write(void* buf, uint32_t capacity, const host::Block& b,
 	bool time, bool midi) const {
-	Sequence seq(buf, capacity, sequence_);
+	Sequence seq(buf, capacity);
 	uint32_t dropped = 0;
 
 	if (time && !position(seq, b)) dropped++;

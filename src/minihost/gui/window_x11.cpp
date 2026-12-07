@@ -81,8 +81,8 @@ struct Xlib {
 	int (*MapWindow)(Display*, XWindow);
 	int (*GetGeometry)(Display*, XWindow, XWindow*, int*, int*, unsigned*,
 		unsigned*, unsigned*, unsigned*);
-	int (*QueryTree)(Display*, XWindow, XWindow*, XWindow*, XWindow**,
-		unsigned*);
+	int (*QueryTree)(
+		Display*, XWindow, XWindow*, XWindow*, XWindow**, unsigned*);
 	int (*Free)(void*);
 };
 
@@ -144,8 +144,7 @@ bool open_display(std::string* error) {
 			{ &x.ResizeWindow, "XResizeWindow" },
 			{ &x.SetErrorHandler, "XSetErrorHandler" },
 			{ &x.ReparentWindow, "XReparentWindow" },
-			{ &x.MapWindow, "XMapWindow" },
-			{ &x.GetGeometry, "XGetGeometry" },
+			{ &x.MapWindow, "XMapWindow" }, { &x.GetGeometry, "XGetGeometry" },
 			{ &x.QueryTree, "XQueryTree" }, { &x.Free, "XFree" } };
 
 		for (const Sym& s : syms) {
@@ -260,8 +259,8 @@ void embed_child(const Parent& parent, void* child, int* width, int* height) {
 
 	int px = 0, py = 0;
 	unsigned cw = 0, ch = 0, border = 0, depth = 0;
-	if (x.GetGeometry(g_display, w, &root, &px, &py, &cw, &ch, &border,
-			&depth) != 0) {
+	if (x.GetGeometry(
+			g_display, w, &root, &px, &py, &cw, &ch, &border, &depth) != 0) {
 		*width = int(cw);
 		*height = int(ch);
 	}

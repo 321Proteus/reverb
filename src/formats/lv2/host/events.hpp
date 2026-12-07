@@ -17,8 +17,11 @@ class Features;
  */
 class Sequence {
 public:
-	/// Starts an empty sequence in @p buf, which holds @p capacity bytes
-	Sequence(void* buf, uint32_t capacity, abi::LV2_URID sequence_type);
+	/// Appends to the sequence in @p buf, which holds @p capacity bytes
+	Sequence(void* buf, uint32_t capacity);
+
+	/// Starts an empty sequence in @p buf
+	static void start(void* buf, abi::LV2_URID sequence_type);
 
 	/// Appends an event of @p type with the @p size bytes of @p body, false
 	/// if it doesn't fit
@@ -39,8 +42,9 @@ public:
 	explicit Events(Features& features);
 
 	/**
-	 * @brief Fills the atom input @p buf (@p capacity bytes) for block @p b:
-	 * the position first with @p time, then the notes with @p midi
+	 * @brief Appends to the atom input @p buf (@p capacity bytes, a
+	 * sequence started) for block @p b: the position with @p time, then the
+	 * notes with @p midi
 	 * @return the number of events that didn't fit
 	 */
 	uint32_t write(void* buf, uint32_t capacity, const host::Block& b,
@@ -50,7 +54,7 @@ private:
 	/// The time:Position object of @p b into @p seq
 	bool position(Sequence& seq, const host::Block& b) const;
 
-	abi::LV2_URID sequence_, object_, midi_event_;
+	abi::LV2_URID object_, midi_event_;
 	abi::LV2_URID long_, float_, double_, int_;
 	abi::LV2_URID position_, frame_, speed_, bar_, bar_beat_, beat_, beat_unit_,
 		beats_per_bar_, bpm_;

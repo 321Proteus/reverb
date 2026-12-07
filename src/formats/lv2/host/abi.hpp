@@ -72,6 +72,12 @@ struct LV2_Options_Option {
 	const void* value;
 };
 
+/// ext/options#interface: options read and set after instantiate()
+struct LV2_Options_Interface {
+	uint32_t (*get)(LV2_Handle instance, LV2_Options_Option* options);
+	uint32_t (*set)(LV2_Handle instance, const LV2_Options_Option* options);
+};
+
 struct LV2_Log_Log {
 	void* handle;
 	int (*printf)(void* handle, LV2_URID type, const char* fmt, ...);
@@ -203,8 +209,8 @@ struct LV2UI_Port_Map {
 
 struct LV2UI_Touch {
 	LV2UI_Feature_Handle handle;
-	void (*touch)(LV2UI_Feature_Handle handle, uint32_t port_index,
-		bool grabbed);
+	void (*touch)(
+		LV2UI_Feature_Handle handle, uint32_t port_index, bool grabbed);
 };
 
 struct LV2UI_Idle_Interface {
@@ -248,6 +254,9 @@ constexpr const char* kAtomChunk = RV_LV2_NS "ext/atom#Chunk";
 constexpr const char* kAtomLong = RV_LV2_NS "ext/atom#Long";
 constexpr const char* kAtomDouble = RV_LV2_NS "ext/atom#Double";
 constexpr const char* kAtomObject = RV_LV2_NS "ext/atom#Object";
+/// UI port protocols: an atom:Event, or any atom
+constexpr const char* kAtomEventTransfer = RV_LV2_NS "ext/atom#eventTransfer";
+constexpr const char* kAtomAtomTransfer = RV_LV2_NS "ext/atom#atomTransfer";
 
 constexpr const char* kMidiEvent = RV_LV2_NS "ext/midi#MidiEvent";
 
@@ -269,6 +278,9 @@ constexpr const char* kUiIdleInterface =
 	RV_LV2_NS "extensions/ui#idleInterface";
 constexpr const char* kUiShowInterface =
 	RV_LV2_NS "extensions/ui#showInterface";
+constexpr const char* kUiScaleFactor = RV_LV2_NS "extensions/ui#scaleFactor";
+constexpr const char* kUiUpdateRate = RV_LV2_NS "extensions/ui#updateRate";
+constexpr const char* kOptionsInterface = RV_LV2_NS "ext/options#interface";
 constexpr const char* kInstanceAccess = RV_LV2_NS "ext/instance-access";
 constexpr const char* kDataAccess = RV_LV2_NS "ext/data-access";
 

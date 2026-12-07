@@ -18,7 +18,10 @@
 #include "formats/lv2/bundle/manifest.hpp"
 #include "formats/lv2/bundle/uris.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <memory>
@@ -37,13 +40,21 @@ constexpr double LOAD_RATE = 48000;
 constexpr uint32_t LOAD_BLOCK = 4096;
 /// Bytes of an atom port's buffer, unless the port asks for more
 constexpr uint32_t ATOM_SIZE = 8192;
+/// Bytes of atoms waiting for the plugin, and for the UI
+constexpr size_t UI_QUEUE_SIZE = 1 << 20;
+/// ui:floatProtocol, the write function's protocol 0
+constexpr uint32_t FLOAT_PROTOCOL = 0;
 
 size_t last_sep(const std::string& p) { return p.find_last_of("/\\"); }
 
 /// A port and what it is connected to
 struct Port {
 	const port_t* info = nullptr;
-	float value = 0;			  ///< Control ports
+	float value = 0; ///< Control ports, as the plugin reads it
+	/// Control inputs: the host's value, on the main thread. value follows
+	/// it with the next block when active
+	float target = 0;
+	float sent = NAN;			  ///< Control ports: the last told the UI
 	float* signal = nullptr;	  ///< Audio and CV ports, in a Channels
 	std::vector<uint64_t> buffer; ///< Atom and other ports, 8-byte aligned
 };
@@ -133,9 +144,11 @@ public:
 		events_ = std::make_unique<Events>(features_);
 		log_event_ports();
 
+		sequence_ = features_.map(kAtomSequence);
+		chunk_ = features_.map(kAtomChunk);
 		ui_ = std::make_unique<Ui>(features_,
 			[this](uint32_t index, uint32_t size, uint32_t protocol,
-				const void*) { on_ui_write(index, size, protocol); });
+				const void* buf) { on_ui_write(index, size, protocol, buf); });
 		ui_->find(bundle_info_, *plugin_, bundle_);
 
 		return instantiate(LOAD_RATE, LOAD_BLOCK);
@@ -143,9 +156,12 @@ public:
 
 	void idle() override {
 		features_.worker().work();
+		if (!ui_ || !ui_->is_open()) return;
+
+		send_to_ui();
 
 		// The UI asked to be closed
-		if (ui_ && ui_->is_open() && !ui_->idle()) {
+		if (!ui_->idle()) {
 			rv_host_log("the UI asks to close");
 			host::close_editor_window(*this);
 		}
@@ -182,7 +198,7 @@ public:
 				s.sample_rate, s.block_size);
 
 			// It may hold the instance (instance-access)
-			if (ui_ && ui_->is_open()) {
+			if (ui_open_) {
 				rv_host_log("the UI closes with the instance");
 				host::close_editor_window(*this);
 			}
@@ -196,6 +212,11 @@ public:
 				return false;
 			if (saved) st.restore(state_, handle_, features_);
 		}
+
+		// Changes queued while it was inactive, and the host's values
+		pending_.take(&changes_);
+		for (size_t c : controls_)
+			ports_[c].value = ports_[c].target;
 
 		if (desc_->activate != nullptr) desc_->activate(handle_);
 		rv_host_log("activate");
@@ -220,10 +241,12 @@ public:
 		outs_.clear(b.frames);
 		cv_.clear(b.frames);
 		reset_atoms();
+		write_ui_atoms();
 		write_events(b);
 
 		desc_->run(handle_, b.frames);
 		features_.worker().respond();
+		if (ui_open_) collect_for_ui();
 
 		copy_main_out(b);
 		return outs_.peak(b.frames);
@@ -250,15 +273,15 @@ public:
 		out->name = i.name.empty() ? i.symbol : i.name;
 		out->stepped = i.has(port_t::INTEGER) || i.has(port_t::TOGGLED) ||
 					   i.has(port_t::ENUMERATION);
-		out->value = normalize(i, p.value);
+		out->value = normalize(i, p.target);
 
 		char text[64];
 		if (i.has(port_t::TOGGLED))
-			std::snprintf(text, sizeof text, "%s", p.value > 0 ? "on" : "off");
+			std::snprintf(text, sizeof text, "%s", p.target > 0 ? "on" : "off");
 		else if (out->stepped)
-			std::snprintf(text, sizeof text, "%d", int(std::lround(p.value)));
+			std::snprintf(text, sizeof text, "%d", int(std::lround(p.target)));
 		else
-			std::snprintf(text, sizeof text, "%g", p.value);
+			std::snprintf(text, sizeof text, "%g", p.target);
 		out->text = text;
 
 		return true;
@@ -271,21 +294,15 @@ public:
 			return false;
 		}
 
-		const float plain = denormalize(*p->info, value);
-
-		// Active, the audio thread writes it before the next run()
-		if (active_) {
-			pending_.push(id, plain);
-			rv_host_log("queued: applies with the next block");
-		} else
-			p->value = plain;
+		set_control(*p, denormalize(*p->info, value));
+		if (active_) rv_host_log("queued: applies with the next block");
 		return true;
 	}
 
 	bool save_state(std::vector<uint8_t>* out) override {
 		State st;
 		for (size_t c : controls_)
-			st.ports.emplace_back(ports_[c].info->symbol, ports_[c].value);
+			st.ports.emplace_back(ports_[c].info->symbol, ports_[c].target);
 
 		if (state_ == nullptr)
 			rv_host_log("no state:interface: the control values only");
@@ -309,7 +326,7 @@ public:
 		std::lock_guard<std::mutex> lock(run_mutex_);
 		for (const auto& [symbol, value] : st.ports) {
 			Port* p = control_in(symbol);
-			if (p != nullptr) p->value = value;
+			if (p != nullptr) p->value = p->target = value;
 			else
 				rv_host_log("state: no control input %s", symbol.c_str());
 		}
@@ -339,11 +356,33 @@ public:
 		const host::gui::Parent& parent, int* width, int* height) override {
 		if (!ui_ || handle_ == nullptr) return false;
 
-		return ui_->open(parent, desc_, handle_, width, height);
+		if (!ui_->open(parent, desc_, handle_, width, height)) return false;
+
+		// Every value is told the new UI, and only what follows the plugin
+		// sends from now
+		std::vector<uint64_t> stale;
+		to_ui_.take(&stale);
+		{
+			std::lock_guard<std::mutex> lock(outs_mutex_);
+			for (size_t k = 0; k < ports_.size(); k++)
+				out_values_[k] = ports_[k].value;
+		}
+		for (Port& p : ports_)
+			p.sent = NAN;
+		ui_open_ = true;
+
+		send_to_ui();
+		return true;
 	}
 
 	void close_editor() override {
+		ui_open_ = false;
 		if (ui_) ui_->close();
+	}
+
+	bool set_editor_scale(double scale, int*, int*) override {
+		if (ui_ && ui_->is_open()) ui_->set_scale(scale);
+		return false;
 	}
 
 	void unload() override {
@@ -430,8 +469,10 @@ private:
 				if (p.dir == port_t::IN) controls_.push_back(ports_.size());
 			}
 
+			port.target = port.value;
 			ports_.push_back(std::move(port));
 		}
+		out_values_.assign(ports_.size(), 0.f);
 	}
 
 	/// Creates the instance and connects every port, with buffers for
@@ -507,21 +548,15 @@ private:
 	}
 
 	void reset_atoms() {
-		const LV2_URID seq = features_.map(kAtomSequence);
-		const LV2_URID chunk = features_.map(kAtomChunk);
-
 		for (Port& p : ports_) {
 			if (p.info->kind != port_t::ATOM || p.buffer.empty()) continue;
 			auto* a = (LV2_Atom_Sequence*)p.buffer.data();
 
 			if (p.info->dir == port_t::OUT) {
 				a->atom.size = uint32_t(p.buffer.size() * 8 - sizeof(LV2_Atom));
-				a->atom.type = chunk;
-			} else {
-				a->atom.size = sizeof(LV2_Atom_Sequence_Body);
-				a->atom.type = seq;
-				a->body = {};
-			}
+				a->atom.type = chunk_;
+			} else
+				Sequence::start(a, sequence_);
 		}
 	}
 
@@ -614,14 +649,150 @@ private:
 		std::copy(r, r + b.frames, b.output[1]);
 	}
 
-	/// A port write from the UI: not passed on to the plugin yet
-	void on_ui_write(uint32_t index, uint32_t size, uint32_t protocol) {
-		if (ui_writes_logged_) return;
+	/**
+	 * @brief A port write from the UI: a control input's value (the float
+	 * protocol), or an atom for an atom input (atom:eventTransfer or
+	 * atom:atomTransfer)
+	 */
+	void on_ui_write(
+		uint32_t index, uint32_t size, uint32_t protocol, const void* buf) {
+		if (protocol == FLOAT_PROTOCOL && size == sizeof(float)) {
+			if (Port* p = control_in(index)) {
+				float v;
+				std::memcpy(&v, buf, sizeof v);
+				p->sent = v; // the UI shows it already
+				set_control(*p, v);
+				host::report_edit(host::Edit::Change, index);
+				return;
+			}
+		}
 
-		rv_host_log("UI writes port %u (%u bytes, protocol %u): UI writes "
-					"aren't passed on yet",
-			index, size, protocol);
-		ui_writes_logged_ = true;
+		const Port* p = port_at(index);
+		const bool atom = protocol == ui_->event_transfer() ||
+						  protocol == ui_->atom_transfer();
+		if (atom && p != nullptr && p->info->kind == port_t::ATOM &&
+			p->info->dir == port_t::IN && !p->buffer.empty() &&
+			size >= sizeof(LV2_Atom) &&
+			sizeof(LV2_Atom) + ((const LV2_Atom*)buf)->size <= size) {
+			if (!from_ui_.push(index, buf, size)) {
+				log_once(ui_full_logged_,
+					"the UI's atoms wait for a block that doesn't come: "
+					"dropped (logged once)");
+			}
+			return;
+		}
+
+		const char* proto =
+			protocol == FLOAT_PROTOCOL ? "float" : features_.unmap(protocol);
+		rv_host_log("UI writes port %u (%u bytes, protocol %s): not a port "
+					"that takes it, dropped",
+			index, size, proto != nullptr ? proto : "?");
+	}
+
+	void write_ui_atoms() {
+		from_ui_.take(&ui_atoms_);
+		AtomQueue::each(
+			ui_atoms_, [this](uint32_t index, uint32_t, const void* atom) {
+				Port* p = port_at(index);
+				if (p == nullptr || p->buffer.empty()) return;
+
+				const auto* a = (const LV2_Atom*)atom;
+				Sequence seq(p->buffer.data(), uint32_t(p->buffer.size() * 8));
+				if (!seq.add(0, a->type, a + 1, a->size)) ui_dropped_++;
+			});
+	}
+	void collect_for_ui() {
+		{
+			std::lock_guard<std::mutex> lock(outs_mutex_);
+			for (size_t k = 0; k < ports_.size(); k++) {
+				if (ports_[k].info->kind == port_t::CONTROL &&
+					ports_[k].info->dir == port_t::OUT)
+					out_values_[k] = ports_[k].value;
+			}
+		}
+
+		for (const Port& p : ports_) {
+			const port_t& i = *p.info;
+			if (i.kind != port_t::ATOM || i.dir != port_t::OUT ||
+				p.buffer.empty())
+				continue;
+
+			const auto* seq = (const LV2_Atom_Sequence*)p.buffer.data();
+			if (seq->atom.type != sequence_) continue; // nothing written
+
+			const uint32_t total = std::min<uint32_t>(seq->atom.size,
+				uint32_t(p.buffer.size() * 8 - sizeof(LV2_Atom)));
+			const uint8_t* body = (const uint8_t*)&seq->body;
+
+			for (uint32_t at = sizeof(LV2_Atom_Sequence_Body);
+				at + sizeof(LV2_Atom_Event) <= total;) {
+				const auto* e = (const LV2_Atom_Event*)(body + at);
+				const uint32_t size = sizeof(LV2_Atom) + e->body.size;
+				if (at + sizeof(int64_t) + size > total) break;
+
+				if (!to_ui_.push(i.index, &e->body, size)) ui_dropped_++;
+				at +=
+					(uint32_t(sizeof(LV2_Atom_Event)) + e->body.size + 7) & ~7u;
+			}
+		}
+	}
+
+	/// What changed since the last call, to the UI (main thread)
+	void send_to_ui() {
+		std::vector<float> outs;
+		{
+			std::lock_guard<std::mutex> lock(outs_mutex_);
+			outs = out_values_;
+		}
+
+		for (size_t k = 0; k < ports_.size(); k++) {
+			Port& p = ports_[k];
+			if (p.info->kind != port_t::CONTROL) continue;
+
+			float v = p.info->dir == port_t::IN ? p.target : outs[k];
+			if (v == p.sent) continue;
+			p.sent = v;
+			ui_->port_event(p.info->index, sizeof v, FLOAT_PROTOCOL, &v);
+		}
+
+		to_ui_.take(&ui_out_);
+		AtomQueue::each(
+			ui_out_, [this](uint32_t index, uint32_t size, const void* atom) {
+				ui_->port_event(index, size, ui_->event_transfer(), atom);
+			});
+
+		if (const uint32_t n = ui_dropped_.exchange(0))
+			log_once(ui_drop_logged_,
+				"%u atom(s) to or from the UI didn't fit (logged once)", n);
+	}
+
+	/// Sets the control input @p p: now when inactive, else with the next
+	/// block
+	void set_control(Port& p, float v) {
+		p.target = v;
+		if (active_) pending_.push(p.info->index, v);
+		else
+			p.value = v;
+	}
+
+	Port* port_at(uint32_t index) {
+		for (Port& p : ports_)
+			if (p.info->index == index) return &p;
+		return nullptr;
+	}
+
+#if defined(__GNUC__) || defined(__clang__)
+	__attribute__((format(printf, 2, 3)))
+#endif
+	static void log_once(bool& logged, const char* fmt, ...) {
+		if (logged) return;
+		logged = true;
+		char line[256];
+		va_list ap;
+		va_start(ap, fmt);
+		std::vsnprintf(line, sizeof line, fmt, ap);
+		va_end(ap);
+		rv_host_log("%s", line);
 	}
 
 	/// Which atom inputs get the transport and the notes
@@ -733,7 +904,17 @@ private:
 	Features features_;
 	std::unique_ptr<Events> events_;
 	std::unique_ptr<Ui> ui_;
-	bool ui_writes_logged_ = false;
+	LV2_URID sequence_ = 0, chunk_ = 0;
+
+	// Between the plugin and its UI
+	std::atomic<bool> ui_open_{ false };
+	AtomQueue from_ui_{ UI_QUEUE_SIZE }, to_ui_{ UI_QUEUE_SIZE };
+	std::vector<uint64_t> ui_atoms_; ///< Taken from from_ui_, audio thread
+	std::vector<uint64_t> ui_out_;	 ///< Taken from to_ui_, main thread
+	std::mutex outs_mutex_;
+	std::vector<float> out_values_; ///< Control outputs after run(), by ports_
+	std::atomic<uint32_t> ui_dropped_{ 0 };
+	bool ui_full_logged_ = false, ui_drop_logged_ = false;
 	bool takes_notes_ = false;
 	bool dropped_logged_ = false; ///< Events lost, logged once
 	const LV2_Lib_Descriptor* lib_desc_ = nullptr;

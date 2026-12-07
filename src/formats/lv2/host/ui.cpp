@@ -26,7 +26,30 @@ constexpr const char* kUiClass = "X11UI";
 
 constexpr uint32_t kInvalidPortIndex = UINT32_MAX;
 
+size_t words(size_t bytes) { return (bytes + 7) / 8; }
+
 } // namespace
+
+// A record: a word of the port index (low) and the size (high), then the atom
+// padded to 8 bytes
+bool AtomQueue::push(uint32_t index, const void* atom, uint32_t size) {
+	const size_t n = 1 + words(size);
+
+	std::lock_guard<std::mutex> lock(mutex_);
+	if ((records_.size() + n) * 8 > capacity_) return false;
+
+	const size_t at = records_.size();
+	records_.resize(at + n, 0);
+	records_[at] = uint64_t(index) | uint64_t(size) << 32;
+	std::memcpy(&records_[at + 1], atom, size);
+	return true;
+}
+
+void AtomQueue::take(std::vector<uint64_t>* out) {
+	out->clear();
+	std::lock_guard<std::mutex> lock(mutex_);
+	out->swap(records_);
+}
 
 Ui::Ui(Features& features, WriteFn on_write)
 	: features_(features), on_write_(std::move(on_write)) {
@@ -34,6 +57,8 @@ Ui::Ui(Features& features, WriteFn on_write)
 	port_map_ = { this, &Ui::port_index };
 	touch_ = { this, &Ui::touch };
 	data_access_ = { nullptr };
+	event_transfer_ = features_.map(kAtomEventTransfer);
+	atom_transfer_ = features_.map(kAtomAtomTransfer);
 }
 
 Ui::~Ui() { unload(); }
@@ -54,14 +79,16 @@ bool Ui::find(const bundle_t& bu, const subject_t& plugin,
 		}
 		if (s->ui_class != kUiClass) {
 			rv_host_log("UI %s: a %s, not embeddable here (%s only)",
-				uri.c_str(), s->ui_class.empty() ? "UI of no known class"
-												 : s->ui_class.c_str(),
+				uri.c_str(),
+				s->ui_class.empty() ? "UI of no known class"
+									: s->ui_class.c_str(),
 				kUiClass);
 			continue;
 		}
 
 		ui_ = s;
-		rv_host_log("UI %s: %s in %s", uri.c_str(), kUiClass, s->binary.c_str());
+		rv_host_log(
+			"UI %s: %s in %s", uri.c_str(), kUiClass, s->binary.c_str());
 		return true;
 	}
 
@@ -107,8 +134,11 @@ bool Ui::open(const host::gui::Parent& parent, const LV2_Descriptor* desc,
 
 	// The host's own features, then the UI's
 	size_t n = 0;
-	for (const char* uri : { kUridMap, kUridUnmap, kOptions, kLog })
+	for (const char* uri : { kUridMap, kUridUnmap, kLog })
 		if (const LV2_Feature* f = features_.find(uri)) feats_[n++] = *f;
+
+	make_options(parent.scale);
+	feats_[n++] = { kOptions, options_ };
 
 	data_access_.data_access = desc->extension_data;
 	feats_[n++] = { kUiParent, parent.handle };
@@ -128,10 +158,10 @@ bool Ui::open(const host::gui::Parent& parent, const LV2_Descriptor* desc,
 	rv_host_log("UI instantiate -> %p, widget %p", handle_, widget);
 	if (handle_ == nullptr) return false;
 
-	idle_ = (const LV2UI_Idle_Interface*)desc_->extension_data(
-		kUiIdleInterface);
-	show_ = (const LV2UI_Show_Interface*)desc_->extension_data(
-		kUiShowInterface);
+	idle_ =
+		(const LV2UI_Idle_Interface*)desc_->extension_data(kUiIdleInterface);
+	show_ =
+		(const LV2UI_Show_Interface*)desc_->extension_data(kUiShowInterface);
 	rv_host_log("UI extensions: idle %s, show %s", idle_ ? "yes" : "no",
 		show_ ? "yes" : "no");
 
@@ -143,6 +173,49 @@ bool Ui::open(const host::gui::Parent& parent, const LV2_Descriptor* desc,
 
 	host::gui::embed_child(parent, widget, width, height);
 	return true;
+}
+
+void Ui::make_options(double scale) {
+	constexpr size_t kOwn = 2; // scale and update rate
+	size_t n = 0;
+
+	if (const LV2_Feature* f = features_.find(kOptions)) {
+		for (auto* o = (const LV2_Options_Option*)f->data;
+			o != nullptr && o->key != 0 &&
+			n + kOwn + 1 < sizeof options_ / sizeof *options_;
+			o++)
+			options_[n++] = *o;
+	}
+
+	scale_ = float(scale > 0 ? scale : 1);
+	const LV2_URID f = features_.map(kAtomFloat);
+	options_[n++] = { LV2_OPTIONS_INSTANCE, 0, features_.map(kUiScaleFactor),
+		sizeof(float), f, &scale_ };
+	options_[n++] = { LV2_OPTIONS_INSTANCE, 0, features_.map(kUiUpdateRate),
+		sizeof(float), f, &update_rate_ };
+	options_[n] = {};
+}
+
+void Ui::set_scale(double scale) {
+	if (handle_ == nullptr) return;
+
+	auto* oi =
+		(const LV2_Options_Interface*)desc_->extension_data(kOptionsInterface);
+	if (oi == nullptr || oi->set == nullptr) {
+		rv_host_log("UI: no options interface, the scale (%.2f) applies when "
+					"it opens again",
+			scale);
+		return;
+	}
+
+	scale_ = float(scale);
+	const LV2_Options_Option o[2] = {
+		{ LV2_OPTIONS_INSTANCE, 0, features_.map(kUiScaleFactor), sizeof(float),
+			features_.map(kAtomFloat), &scale_ },
+		{}
+	};
+	const uint32_t status = oi->set(handle_, o);
+	rv_host_log("UI options.set(scaleFactor %.2f) -> %u", scale, status);
 }
 
 void Ui::port_event(
@@ -191,8 +264,20 @@ uint32_t Ui::port_index(LV2UI_Feature_Handle handle, const char* symbol) {
 	return kInvalidPortIndex;
 }
 
-void Ui::touch(LV2UI_Feature_Handle, uint32_t port_index, bool grabbed) {
-	rv_host_log("UI %s port %u", grabbed ? "grabs" : "releases", port_index);
+void Ui::touch(LV2UI_Feature_Handle handle, uint32_t port_index, bool grabbed) {
+	const Ui* ui = (const Ui*)handle;
+	for (const port_t& p : ui->plugin_->ports) {
+		if (p.index != port_index) continue;
+
+		// A gesture on a parameter, as VST3 beginEdit/endEdit
+		if (p.kind == port_t::CONTROL && p.dir == port_t::IN) {
+			host::report_edit(
+				grabbed ? host::Edit::Begin : host::Edit::End, port_index);
+			return;
+		}
+	}
+	rv_host_log("UI %s port %u (not a control input)",
+		grabbed ? "grabs" : "releases", port_index);
 }
 
 } // namespace rv::lv2

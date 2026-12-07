@@ -11,7 +11,9 @@
 #include "formats/lv2/bundle/model.hpp"
 #include "minihost/platform.hpp"
 #include <functional>
+#include <mutex>
 #include <string>
+#include <vector>
 
 namespace rv::host::gui {
 struct Parent;
@@ -20,6 +22,39 @@ struct Parent;
 namespace rv::lv2 {
 
 class Features;
+
+/**
+ * @brief Atoms on their way to or from the UI, each for a port: filled on one
+ * thread, taken whole on another
+ */
+class AtomQueue {
+public:
+	/// Holds @p capacity bytes at most, the records' headers included
+	explicit AtomQueue(size_t capacity) : capacity_(capacity) {}
+
+	/// Appends the atom @p atom (header and body, @p size bytes) for port
+	/// @p index; false if it doesn't fit
+	bool push(uint32_t index, const void* atom, uint32_t size);
+
+	/// Moves the queued records to @p out, oldest first
+	void take(std::vector<uint64_t>* out);
+
+	/// Calls @p fn(index, size, atom) for each record of @p records
+	template <class Fn>
+	static void each(const std::vector<uint64_t>& records, Fn&& fn) {
+		for (size_t at = 0; at < records.size();) {
+			const uint64_t head = records[at++];
+			const uint32_t index = uint32_t(head), size = uint32_t(head >> 32);
+			fn(index, size, (const void*)&records[at]);
+			at += (size_t(size) + 7) / 8;
+		}
+	}
+
+private:
+	std::mutex mutex_;
+	std::vector<uint64_t> records_; ///< 8-byte aligned, as atoms are
+	size_t capacity_;
+};
 
 class Ui {
 public:
@@ -53,6 +88,17 @@ public:
 	bool open(const host::gui::Parent& parent, const abi::LV2_Descriptor* desc,
 		abi::LV2_Handle instance, int* width, int* height);
 
+	/**
+	 * @brief The editor's window moved to a screen of @p scale: passed as
+	 * ui:scaleFactor when the UI takes options after instantiate()
+	 */
+	void set_scale(double scale);
+
+	/// The URIDs of the atom protocols: atom:eventTransfer, which
+	/// port_event() sends with, and atom:atomTransfer
+	uint32_t event_transfer() const { return event_transfer_; }
+	uint32_t atom_transfer() const { return atom_transfer_; }
+
 	/// Calls port_event(): the value of port @p index changed
 	void port_event(
 		uint32_t index, uint32_t size, uint32_t protocol, const void* buffer);
@@ -80,9 +126,12 @@ private:
 	Features& features_;
 	WriteFn on_write_;
 
-	const subject_t* ui_ = nullptr;		 ///< In the bundle
-	const subject_t* plugin_ = nullptr;	 ///< Its plugin
+	const subject_t* ui_ = nullptr;		///< In the bundle
+	const subject_t* plugin_ = nullptr; ///< Its plugin
 	std::string bundle_dir_;
+
+	/// The plugin's options, then ui:scaleFactor and ui:updateRate
+	void make_options(double scale);
 
 	host::SharedLib lib_;
 	const abi::LV2UI_Descriptor* desc_ = nullptr;
@@ -95,6 +144,9 @@ private:
 	abi::LV2UI_Port_Map port_map_;
 	abi::LV2UI_Touch touch_;
 	abi::LV2_Extension_Data_Feature data_access_;
+	uint32_t event_transfer_ = 0, atom_transfer_ = 0;
+	float scale_ = 1, update_rate_ = 30;
+	abi::LV2_Options_Option options_[12] = {};
 	abi::LV2_Feature feats_[11];
 	const abi::LV2_Feature* list_[12] = {};
 };
