@@ -3,11 +3,13 @@
 This is the manual. For what REverb is, how to install or build it, see the [README](README.md).
 
 - [The scan](#the-scan)
+  - [LV2 bundles](#lv2-bundles)
 - [The plugin report](#the-plugin-report)
 - [Framework type libraries](#framework-type-libraries)
 - [Audio signal propagation](#audio-signal-propagation)
 - [Debugging with reverb-minihost](#debugging-with-reverb-minihost)
   - [Breakpoints](#breakpoints)
+  - [LV2 in the minihost](#lv2-in-the-minihost)
   - [The minihost menu](#the-minihost-menu)
   - [Commands](#commands)
   - [Playing input](#playing-input)
@@ -20,9 +22,13 @@ This is the manual. For what REverb is, how to install or build it, see the [REA
 
 ## The scan
 
-Open a plugin binary in IDA: the module itself, such as `Crush.vst3/Contents/MacOS/Crush`, `Fuzz.dll` or `Tremble.clap`. REverb detects its interfaces (VST2, VST3, CLAP) from the exported symbols as soon as the database opens. The full scan needs IDA's analysis, so it runs once the auto-analysis has finishedd. You can browse the file in the meantime. The plugin's log lines start with `[REverb]` in the Output window.
+Open a plugin binary in IDA: the module itself, such as `Crush.vst3/Contents/MacOS/Crush`, `Fuzz.dll`, `Tremble.clap` or `Pump.lv2/Pump.dylib`. REverb detects its interfaces from the exported symbols as soon as the database opens. The full scan needs IDA's analysis, so it runs once the auto-analysis has finished. You can browse the file in the meantime. The plugin's log lines start with `[REverb]` in the Output window.
 
 The scan labels the format-specific objects, identifies the framework (or lack thereof), loads its types, recovers the C++ classes, traces the audio signal and adds breakpoints. Its results are saved in the database, so reopening it doesn't scan again. *Edit > Plugins > REverb* triggers a full rescan.
+
+### LV2 bundles
+
+An LV2 binary says little about itself: its descriptors give URIs and functions only. Which plugins and UIs it holds, their ports, names and ranges are described in the bundle's Turtle file, `manifest.ttl` and the files it points to, in the `.lv2` folder next to the binary. REverb reads them before the scan. When there is no `manifest.ttl` next to the binary, it asks for one. Cancelling the selection goes on without it, and the ports stay unnamed.
 
 ## The plugin report
 
@@ -35,16 +41,17 @@ The *REverb plugin report* tab (also under *View > Open subviews*) sums up what 
   - VST2: the `AEffect` (unique ID, version, I/O, parameter and program counts, flags, and the function that builds it) and its callbacks,
   - VST3: the factory and its classes (beta),
   - CLAP: the entry, factory and descriptors,
+  - LV2: the entry points (`lv2_descriptor`, `lv2_lib_descriptor`, `lv2ui_descriptor`), the bundle (its plugins, UIs and the Turtle files read), each descriptor and its callbacks, the extensions `extension_data` answers, the features `instantiate` looks for, the instance and the fields its ports are connected to,
 - **The dispatcher** (VST2): the opcode switch, the plugin object and its vtable, the SDK class it derives from, the strings the plugin answers with (`effGetEffectName`, `effGetVendorString` etc.), its `canDo` answers, and the opcodes it handles,
 - **Breakpoints**: the functions they were set on, by group (see [Breakpoints](#breakpoints)).
 
-The functions found are renamed after their role (`vst2_dispatcher`, `vst2_processReplacing`, `clap_plugin__init`).
+The functions found are renamed after their role (`vst2_dispatcher`, `vst2_processReplacing`, `clap_plugin__init`, `lv2_plugin__run`).
 
 ## Framework type libraries
 
 ![JUCE 7.0.12 types in the local types](assets/screenshots/types.png)
 
-For a detected plugin, REverb loads the types of the matching format and framework version from IDA type libraries: the SDK types of VST2, VST3 and CLAP, and the JUCE classes of the detected version, such as the `JuceVSTWrapper` above. They go into the local types, in a folder named after the framework and version, and the scan uses them to type the objects and functions it finds. Some data is also read from the generated `.inc` tables (such as `iids.inc` in VST3), which are built into the plugin.
+For a detected plugin, REverb loads the types of the matching format and framework version from IDA type libraries: the SDK types of VST2, VST3, CLAP and LV2, and the JUCE classes of the detected version, such as the `JuceVSTWrapper` above. They go into the local types, in a folder named after the framework and version, and the scan uses them to type the objects and functions it finds. Some data is also read from the generated `.inc` tables (such as `iids.inc` in VST3), which are built into the plugin.
 
 The libraries are a separate download from the Releases page. Extract the archive into the `til` directory of your IDA user directory (`~/.idapro/til` or `%APPDATA%\Hex-Rays\IDA Pro\til`). The libraries land in `til/pc` or `til/arm`, where IDA looks for x86/x64 and ARM type libraries:
 
@@ -70,7 +77,7 @@ RTTI classes are matched with their vtables. Their methods, constructors and des
 
 ![The audio signal propagation graph](assets/screenshots/taint.png)
 
-After the scan, REverb traces the audio buffers the host hands to the plugin through the functions they reach, following the virtual calls it resolves from RTTI. Each function reached gets a comment with its role and where its signal comes from (the `// REverb: DSP` lines at the top of the pseudocode above). Each resolved virtual call also gets a code xref, so IDA's xrefs and call graph see through it.
+After the scan, REverb traces the audio buffers the host hands to the plugin through the functions they reach (for LV2, the buffers `connect_port` stores in the instance, read by `run`), following the virtual calls it resolves from RTTI. Each function reached gets a comment with its role and where its signal comes from (the `// REverb: DSP` lines at the top of the pseudocode above). Each resolved virtual call also gets a code xref, so IDA's xrefs and call graph see through it.
 
 The results open in the *REverb audio signal propagation* tab next to the plugin report, also under *View > Open subviews*. The graph shows each function as a box, with its role (`read`, `pass`, `stash`, `none`) and the arguments that carry the signal, and arrows for direct and virtual calls. Right-click switches between the graph and a compact text tree.
 
@@ -82,11 +89,20 @@ The results open in the *REverb audio signal propagation* tab next to the plugin
 
 The output starts at -12 dB and is clipped to full scale, so a broken plugin is heard without hurting. Samples that aren't numbers (NaN or infinity) are silenced, and the first block with them is logged. When the plugin stops at a breakpoint, the sound fades out, and it fades back in on Continue. Without a device, or with *Play audio* off, a clock paces the blocks instead.
 
-Once processing runs, the plugin's own editor opens in a window of its own (Cocoa on macOS, Win32 on Windows, X11 on Linux). Turning its knobs reaches the plugin as a DAW would pass it on, and the log names every edit. For VST3, the messages between the component and the controller go through the minihost, which logs them with their attributes.
+Once processing runs, the plugin's own editor opens in a window of its own (Cocoa on macOS, Win32 on Windows, X11 on Linux). When the plugin allows it (VST3 `canResize`, CLAP `can_resize`, an LV2 UI without `ui:noUserResize`), the window can be resized by its edges, and the plugin may round the size. Turning its knobs reaches the plugin as a DAW would pass it on, and the log names every edit. For VST3, the messages between the component and the controller go through the minihost, which logs them with their attributes.
 
 ### Breakpoints
 
-After the scan, REverb adds breakpoints on the functions of the detected format and framework, in groups under `/REverb/<name>` (`/REverb/VST3`, `/REverb/JUCE` in our example). The lifecycle ones start enabled, the per-block ones disabled. They are matched by what the scan found each function to be (`clap_plugin__init`, `vst2_dispatcher`), so they also land in binaries whose symbols name those functions differently.
+After the scan, REverb adds breakpoints on the functions of the detected format and framework, in groups under `/REverb/<name>` (`/REverb/VST3`, `/REverb/JUCE` in our example). The lifecycle ones start enabled, the per-block ones disabled. They are matched by what the scan found each function to be (`clap_plugin__init`, `vst2_dispatcher`, `lv2_plugin__instantiate`), so they also land in binaries whose symbols name those functions differently.
+
+### LV2 in the minihost
+
+The minihost reads the bundle's Turtle files next to the binary, as an LV2 host does, so the `.lv2` folder has to be complete (also on a remote target). A binary with several plugins takes `--class N` to pick one.
+
+- **Parameters** are the plugin's control input ports, with the ranges and defaults of its Turtle. `save` stores their values, and the plugin's own state when it has `state:interface`, in a blob of the minihost's own.
+- **Audio**: the main input and output are the ports of `pg:mainInput` and `pg:mainOutput`, or every audio port that isn't a sidechain. The sidechain is the ports marked `lv2:isSideChain` or in a group that is the `pg:sideChainOf` another. Other inputs stay silent.
+- **Notes and the transport** go into the atom inputs that support `midi:MidiEvent` and `time:Position`.
+- **The editor** is the plugin's UI binary, embedded in the minihost's window. Gtk and Qt UIs aren't embedded, and the log says which UI was skipped. Its knobs and messages reach the plugin, and the plugin's values and meters reach it.
 
 ### The minihost menu
 
@@ -129,7 +145,12 @@ While the minihost is connected, the Output window's command line has a "REverb"
 
 Input commands play a clip once, and `loop` repeats it. Fields after a colon are optional:
 
-- `signal [main|side] SPEC` plays on the main input or the sidechain (every input bus after the first). SPEC is one of:
+- `signal [main|side] SPEC` plays on the main input or the sidechain:
+  - VST2: channels 3 and up,
+  - LV2: the sidechain ports,
+  - All the others: every bus after the first.
+  
+  SPEC is one of:
   - `sine[:LEN_MS[:HZ[:DBFS]]]`, default `sine:1000:440:-12`
   - `impulse[:LEN_MS[:DBFS]]`, default `impulse:1000:0`
   - `noise[:LEN_MS[:DBFS]]`, default `noise:1000:-12`
@@ -179,14 +200,14 @@ Each frame shows its address, the nearest symbol when there is one close by, the
 
 Under IDA's debugger, the debugger stops at the crash first, the report comes only if you pass the exception to the application.
 
-`crash` tests it: it asks the plugin for a text through a null pointer (VST2 `effGetEffectName`, VST3 `getParamStringByValue`, CLAP `params.get_info`), so most plugins crash in their own code.
+`crash` tests it: it asks the plugin for a text through a null pointer (VST2 `effGetEffectName`, VST3 `getParamStringByValue`, CLAP `params.get_info`, LV2 `extension_data(NULL)`), so most plugins crash in their own code.
 
 ### Remote debugging
 
 To debug a plugin on another machine, such as a Linux or Windows plugin from a Mac:
 
 1. Run IDA's debug server there (`linux_server`, `win64_remote.exe` or `mac_server` from IDA's `dbgsrv` directory).
-2. Copy over the plugin and the minihost for that OS: `reverb-minihost-linux`, `reverb-minihost.exe` or `reverb-minihost-macos`.
+2. Copy over the plugin (for LV2, its whole `.lv2` folder) and the minihost for that OS: `reverb-minihost-linux`, `reverb-minihost.exe` or `reverb-minihost-macos`.
 3. In IDA, select the remote debugger and set its host in *Debugger > Process options*.
 4. Fill in the paths on the target in the minihost settings (*Remote target*).
 
@@ -242,7 +263,7 @@ cd tools/tilgen
 
 # Paths used by run.sh (these are the defaults)
 export TILGEN_IDA=/opt/ida-pro          # a licensed IDA, run once by this user
-export TILGEN_SDKS=~/Source/rv_sdks     # holds JUCE/ (git clone), vst3sdk/, clap/, VST_SDK_2.X/
+export TILGEN_SDKS=~/Source/rv_sdks     # holds JUCE/ (git clone), vst3sdk/, clap/, VST_SDK_2.X/, lv2/ (git clone)
 export TILGEN_XWIN=~/xwin/splat         # Windows SDK + CRT headers (`xwin splat`), for msvc ABIs
 export TILGEN_IMAGE=reverb-tilgen       # the Docker image name
 
