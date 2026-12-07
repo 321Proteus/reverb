@@ -13,14 +13,15 @@ Audio plugins are shared objects, mostly written in C and C++ (although Rust and
 
 ## Features
 
-- **Plugin interface detection** from the exported symbols: VST2, VST3 and CLAP
+- **Plugin interface detection** from the exported symbols: VST2, VST3, CLAP and LV2
 - **Object labeling**: entry points, factory objects, vtables, plugin descriptors, you name it, summed up in a [plugin report](USAGE.md#the-plugin-report)
+- **[LV2 bundles](USAGE.md#lv2-bundles)**: the plugins, UIs and ports described in the bundle's Turtle files, read next to the binary and stored in the database
 - **Plugin framework identification** from strings and RTTI signatures for JUCE, DPF and iPlug2
-- **[Type declarations](USAGE.md#framework-type-libraries)** from the official SDKs and the JUCE plugin framework, per JUCE version
+- **[Type declarations](USAGE.md#framework-type-libraries)** from the official SDKs (VST2, VST3, CLAP, LV2) and the JUCE plugin framework, per JUCE version
 - **[Audio signal propagation](USAGE.md#audio-signal-propagation)**: follows the host's audio buffers from the process callbacks into the plugin's DSP code, through virtual calls, and shows the result as a tree or a graph
 - **[C++ class recovery](USAGE.md#c-class-recovery)**: RTTI classes are matched with their vtables, their methods, constructors and destructors are named, and virtual calls are resolved
 - **[Debugging host](USAGE.md#debugging-with-reverb-minihost)**: `reverb-minihost` is a real minimal multi-format host that runs plugins standalone or under IDA's debugger, locally or remotely, with:
-  - the plugin's own DPI-aware GUI and audio output,
+  - the plugin's own DPI-aware and resizable GUI (for LV2, its UI binary embedded) and audio output,
   - breakpoints set on the interesting functions,
   - test signals, WAV files and notes as input, played from IDA's command line or a piano,
   - a customizable host name and executable path, for plugins that behave differently in each DAW,
@@ -50,7 +51,7 @@ Audio plugins are shared objects, mostly written in C and C++ (although Rust and
 
 ## Quick start
 
-1. Open a plugin binary in IDA, for example `Crush.vst3/Contents/MacOS/Crush` from [reverb-examples](https://github.com/321Proteus/reverb-examples).
+1. Open a plugin binary in IDA, for example `Crush.vst3/Contents/MacOS/Crush` or `Pump.lv2/Pump.dylib` from [reverb-examples](https://github.com/321Proteus/reverb-examples).
 2. Wait for IDA's analysis to finish: REverb scans the plugin and opens the *REverb plugin report*.
 3. Press F9. The debugger starts `reverb-minihost`, which loads the plugin.
 4. Select "REverb" in the interpreter selector (next to IDC and Python at the bottom left), type `help` in the Output window's command line, or open the Controller from *Debugger > REverb minihost*.
@@ -93,7 +94,7 @@ The CI workflow in [`.github/workflows/build.yml`](.github/workflows/build.yml) 
 - Following audio values through object fields, so taint survives buffers kept in heap objects or set outside the audio thread
 - Tainting for parameters too, probably even simpler than the audio taints
   - When audio and parameter taints intersect, we have modulation
-- More plugin formats, like AAX, AU and LV2
+- More plugin formats, like AAX, AU and LADSPA/DSSI
 - Scanning for typical DSP constants (sample rates, FFT tables, biquad coefficients)
 
 ## Contributing
@@ -110,5 +111,5 @@ We encourage all potential contributors to use whatever code generation systems 
 
 REverb is released under the [GNU General Public License v3.0](LICENSE).
 
-The generated declaration files are derived from Steinberg's VST3 `pluginterfaces` and the CLAP headers, both MIT-licensed. See their repositories for their notices.
+The generated declaration files are derived from Steinberg's VST3 `pluginterfaces` and the CLAP headers, both MIT-licensed, and the type libraries also hold the LV2 headers, ISC-licensed. See their repositories for their notices.
 Building requires the Hex-Rays IDA SDK, which is not included and is subject to its own license.
