@@ -3,9 +3,9 @@
  * @brief Constructor and destructor labeling, see ctors.hpp.
  */
 #include "ctors.hpp"
-#include "apply.hpp"
-#include "hexrays.hpp"
-#include "layout.hpp"
+#include "cxx/vtable/apply.hpp"
+#include "cxx/objects/chain.hpp"
+#include "cxx/vtable/layout.hpp"
 #include "core/log.hpp"
 #include "ui/widgets/progress.hpp"
 #include "decomp/analysis.hpp"

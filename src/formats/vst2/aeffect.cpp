@@ -4,7 +4,7 @@
  */
 #include "aeffect.hpp"
 #include "core/log.hpp"
-#include "cxx/vtable/hexrays.hpp"
+#include "cxx/objects/chain.hpp"
 #include "db/segments.hpp"
 #include "db/names.hpp"
 #include "db/read.hpp"

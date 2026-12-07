@@ -7,7 +7,7 @@ namespace rv {
  * @brief A single plugin binary format that can be detected by REverb
  *
  */
-enum class Interface { VST2, VST3, AU, AAX, CLAP, _COUNT };
+enum class Interface { VST2, VST3, AU, AAX, CLAP, LV2, _COUNT };
 
 /**
  * @brief A list of interfaces processed in a REverb scan
@@ -81,6 +81,7 @@ inline const char* get_interface_name(Interface iface) {
 	case Interface::AU:	  return "AU";
 	case Interface::AAX:  return "AAX";
 	case Interface::CLAP: return "CLAP";
+	case Interface::LV2:  return "LV2";
 	default:			  return "Other";
 	}
 }

@@ -18,7 +18,7 @@
 #include <typeinf.hpp>
 #include "detect.hpp"
 #include "state.hpp"
-#include "cxx/vtable/reconstruct.hpp"
+#include "cxx/reconstruct.hpp"
 #include "frameworks/framework.hpp"
 #include "db/til/til.hpp"
 #include "frameworks/til.hpp"
@@ -102,6 +102,12 @@ static void run_scan(rv::InterfaceSet is) {
 	rv::report::clear();
 	rv::debug::clear_roles(); // noted again as the formats label
 	report_overview(is);
+
+	// what the formats ask the user for, while no wait box is open
+	is.for_each([](const rv::Interface iface) {
+		const rv::FormatModule* mod = rv::get_format_module(iface);
+		if (mod != nullptr && mod->prepare != nullptr) mod->prepare();
+	});
 
 	// the wait box for the whole analysis; the stages below name themselves
 	rv::ui::progress_t run("Analyzing the plugin");
@@ -267,11 +273,6 @@ static ssize_t idaapi idp_event_cb(
 static plugmod_t* idaapi init(void) {
 	if (!init_hexrays_plugin()) {
 		rv_log("Failed to initialize Hex-Rays plugin, skipping");
-		return PLUGIN_SKIP;
-	}
-
-	if (!inf_is_dll()) {
-		rv_log("The program is not an executable, skipping");
 		return PLUGIN_SKIP;
 	}
 

@@ -31,7 +31,7 @@ struct command_t {
 
 inline constexpr word_t TARGETS[] = {
 	{ "main", "the main input" },
-	{ "side", "the sidechain (every input bus after the first)" },
+	{ "side", "the sidechain" },
 };
 
 inline constexpr word_t SIGNALS[] = {
@@ -96,7 +96,8 @@ inline constexpr command_t COMMANDS[] = {
 		"  silence                     no signal (stops other signals)\n"
 		"  FILE.wav[:GAIN_DB]          PCM or float, mono or stereo, not\n"
 		"                              resampled, gain -120 to +24 dB\n"
-		"main is the default. side is every input bus after the first.\n",
+		"main is the default. side is every input bus after the first\n"
+		"(VST2: channels 3 and up; LV2: the ports marked as sidechain).\n",
 		RV_WORDS(TARGETS) },
 	{ "note", "Input", "note KEY[:LEN_MS[:VELOCITY]] | note off",
 		"play a note, held for half its length",

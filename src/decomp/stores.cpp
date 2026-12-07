@@ -469,6 +469,14 @@ int idaapi store_collector_t::visit_expr(cexpr_t* e) {
 			else
 				sse_low.erase(var);
 
+			// e.g. v27 = _mm_loadh_ps(&v50)
+			val_t high;
+			if (lhs->type.get_size() == 16 &&
+				(high = high_qword(e->y)).t != val_t::UNKNOWN)
+				sse_high[var] = high;
+			else
+				sse_high.erase(var);
+
 			// v29 = 16 may be a member of a split stack struct
 			const size_t sz = lhs->type.get_size();
 			if (sz != BADSIZE && sz > 0 && sz <= 8 &&
@@ -775,12 +783,20 @@ void store_collector_t::inline_callee(cexpr_t* call) {
 	store_collector_t sub(&*ccf);
 	sub.inline_calls = inline_depth > 0;
 	sub.inline_depth = inline_depth - 1;
+	sub.bind_locals = bind_locals;
+
+	std::map<int, loc_t> passed; // callee parameter -> caller local
+
 	const size_t n = std::min(call->a->size(), ccf->argidx.size());
 	for (size_t i = 1; i < n; i++) {
 		const val_t v = value_of(&call->a->at(i));
+
 		if (v.t == val_t::NUM || v.t == val_t::ADDR || v.t == val_t::STR)
 			sub.var_vals[ccf->argidx[i]] = v;
+		else if (bind_locals && v.t == val_t::LOCAL)
+			passed[ccf->argidx[i]] = v.loc;
 	}
+
 	sub.apply_to(&ccf->body, nullptr);
 
 	/*
@@ -844,8 +860,12 @@ void store_collector_t::inline_callee(cexpr_t* call) {
 		s.loc = loc_t{ base.var, base.off + s.loc.off };
 
 		if (s.val.t == val_t::LOCAL) {
+			auto p = passed.find(s.val.loc.var);
 			if (s.val.loc.var == self)
 				s.val.loc = loc_t{ base.var, base.off + s.val.loc.off };
+			else if (p != passed.end())
+				s.val.loc =
+					loc_t{ p->second.var, p->second.off + s.val.loc.off };
 			else
 				s.val = val_t{};
 		}

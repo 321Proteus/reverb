@@ -96,6 +96,21 @@ ea_t direct_tail_callee(ea_t ea, bool* indirect = nullptr);
 bool apply_definite_proto(ea_t ea, const char* decl);
 
 /**
+ * @brief Retypes argument @p idx of the function at @p ea
+ *
+ * With a prototype set, the rest of it is kept and the result applied as
+ * definite. Without one, only the parameter's decompiler local is retyped, so
+ * Hex-Rays keeps guessing the others (applying its guess with one argument
+ * changed would make a wrong guess definite).
+ *
+ * @param ea   Function
+ * @param idx  Argument position
+ * @param type New type of the argument
+ * @return false if the function has fewer arguments or the change was refused
+ */
+bool set_arg_type(ea_t ea, int idx, const tinfo_t& type);
+
+/**
  * @brief Persistently renames and/or retypes a decompiler local variable
  *
  * @param func_ea Function containing the variable

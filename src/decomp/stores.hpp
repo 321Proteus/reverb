@@ -195,7 +195,9 @@ std::vector<store_t> frame_view(
 struct store_collector_t : public ctree_visitor_t {
 	const cfunc_t* cf;
 	alias_map_t alias;
-	std::map<int, val_t> sse_low;  /**< SSE local -> value of its low 8 bytes */
+	std::map<int, val_t> sse_low; /**< SSE local -> value of its low 8 bytes */
+	std::map<int, val_t>
+		sse_high; /**< SSE local -> value of its high 8 bytes */
 	std::map<int, val_t> var_vals; /**< Local -> address or literal it holds */
 	std::map<int, int> byte_src;   /**< `c = *src++`: c -> src */
 	std::map<ea_t, bool> self_returning; /**< Callee -> returns its first arg */
@@ -203,6 +205,13 @@ struct store_collector_t : public ctree_visitor_t {
 
 	/** Add what direct callees store through their first argument */
 	bool inline_calls = false;
+
+	/**
+	 * With #inline_calls, a callee parameter that gets a caller's local (a
+	 * pointer passed on) stands for that local in the callee's stored values.
+	 * Otherwise such values are UNKNOWN
+	 */
+	bool bind_locals = false;
 
 	/**
 	 * With #inline_calls, how many levels further down callees are inlined
@@ -251,6 +260,35 @@ struct store_collector_t : public ctree_visitor_t {
 
 		if (e->type.get_size() > 8) return {}; // still a whole vector
 		return value_of(e);
+	}
+
+	/**
+	 * @brief The high 8 bytes of an SSE value: `_mm_loadh_ps(&v50)` holds
+	 * the value of v50
+	 */
+	val_t high_qword(cexpr_t* e) {
+		e = strip_casts(e);
+		if (e == nullptr) return {};
+
+		if (e->op == cot_var) {
+			auto it = sse_high.find(e->v.idx);
+			return it != sse_high.end() ? it->second : val_t{};
+		}
+
+		cexpr_t* ptr;
+		if (!sse_loadh(e, ptr)) return {};
+		ptr = strip_casts(ptr);
+		if (ptr->op != cot_ref) return {};
+
+		cexpr_t* x = strip_casts(ptr->x);
+		if (x->op == cot_var) return value_of(x);
+
+		val_t v;
+		if (ea_t t; x->op == cot_obj && load_ptr_const(x->obj_ea, t)) {
+			v.t = val_t::ADDR;
+			v.ea = t;
+		}
+		return v;
 	}
 
 	int idaapi visit_expr(cexpr_t* e) override;
@@ -340,6 +378,24 @@ struct store_collector_t : public ctree_visitor_t {
 				s.loc.off += 8;
 			}
 			return;
+		}
+
+		/*
+			The high half loaded, the low one kept:
+			v27 = _mm_loadh_ps(&v50); *(__m128 *)(p + 32) = v27
+		*/
+		if (!s.is_or && s.size == 16) {
+			val_t hi = high_qword(y);
+			if (hi.t != val_t::UNKNOWN) {
+				s.size = 8;
+				store_t h = s;
+				h.val = low_qword(y);
+				stores.push_back(std::move(h));
+				s.loc.off += 8;
+				s.val = hi;
+				stores.push_back(std::move(s));
+				return;
+			}
 		}
 
 		s.val = value_of(y);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <hexrays.hpp>
 #include <pro.h>
 #include <vector>
 
@@ -39,5 +40,20 @@ struct id_return_t {
  * @param arg   Position of the compared argument
  */
 std::vector<id_return_t> find_id_returns(ea_t fn_ea, int arg = 0);
+
+/**
+ * @brief An if condition that compares with a string literal, in the forms
+ * find_id_returns() accepts
+ *
+ * `cmp(x, "lit") == 0` and `!cmp()` match in the then-branch, `cmp() != 0`
+ * and a bare `cmp()` in the else-branch.
+ *
+ * @param c       The condition
+ * @param in_then Receives whether the match is in the then-branch
+ * @param lit     Receives the literal
+ * @return The call (its other arguments are what is compared), nullptr when
+ * @p c is no such compare
+ */
+cexpr_t* literal_cmp(cexpr_t* c, bool& in_then, qstring& lit);
 
 } // namespace rv

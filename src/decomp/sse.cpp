@@ -77,6 +77,20 @@ bool sse_unpacklo64(cexpr_t* e, cexpr_t*& lo, cexpr_t*& hi) {
 	return true;
 }
 
+bool sse_loadh(cexpr_t* e, cexpr_t*& ptr) {
+	e = strip_casts(e);
+
+	for (const char* n : { "_mm_loadh_ps", "_mm_loadh_pd", "_mm_loadh_pi" }) {
+		for (size_t nargs : { 1, 2 })
+			if (is_helper_call(e, n, nargs)) {
+				ptr = &e->a->at(nargs - 1);
+				return true;
+			}
+	}
+
+	return false;
+}
+
 bool sse_load_src(cexpr_t* e, bool low, ea_t& src) {
 	e = strip_casts(e);
 	const bool load = low ? is_helper_call(e, "_mm_loadl_epi64", 1)

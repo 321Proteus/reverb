@@ -6,6 +6,7 @@
 #include "formats/vst2/vst2.hpp"
 #include "formats/vst3/vst3.hpp"
 #include "formats/clap/clap.hpp"
+#include "formats/lv2/lv2.hpp"
 #include "core/reverb.hpp"
 #include <iterator>
 
@@ -41,7 +42,6 @@ static const bpt_spec_t kVst3Bpts[] = {
 	AudioEffect(X) virtuals of the same names take this in place of AEffect *.
 	processVariableIo(AudioEffectX *, VstVariableIo *) carries both buffers
 */
-
 static const taint::seed_spec_t kVst2Seeds[] = {
 	{ "AEffect",      1, "float",         false, 4, "VST2 process inputs" },
 	{ "AEffect",      2, "float",         true,  4, "VST2 process outputs" },
@@ -111,6 +111,34 @@ static const bpt_spec_t kClapBpts[] = {
 	{ nullptr, false },
 };
 
+// <table>__<member>: lv2_plugin (lv2_plugin_<uri> when the binary has several
+// plugins), lv2_lib, lv2ui
+static const bpt_spec_t kLv2Bpts[] = {
+	{ "*lv2_descriptor", true },
+	{ "*lv2_lib_descriptor", true },
+	{ "*lv2ui_descriptor", true },
+	{ "lv2_lib*__get_plugin*", true },
+	{ "lv2_lib*__cleanup*", true },
+	{ "lv2_plugin*__instantiate*", true },
+	{ "lv2_plugin*__activate*", true },
+	{ "lv2_plugin*__deactivate*", true },
+	{ "lv2_plugin*__cleanup*", true },
+	{ "lv2_plugin*__connect_port*", false },
+	{ "lv2_plugin*__run*", false },
+	{ "lv2_plugin*__extension_data*", false },
+	{ "lv2_state_interface__*", false },
+	{ "lv2_worker_interface__*", false },
+	{ "lv2_options_interface__*", false },
+	{ "lv2ui*__instantiate*", true },
+	{ "lv2ui*__cleanup*", true },
+	{ "lv2ui*__port_event*", false },
+	{ "lv2ui*__extension_data*", false },
+	{ "lv2ui_idle_interface__*", false },
+	{ "lv2ui_show_interface__*", false },
+	{ "lv2ui_resize__*", false },
+	{ nullptr, false },
+};
+
 static const FormatModule kVst3 = { &vst3::scan, &vst3::label_factory,
 	kVst3Bpts, kVst3Seeds, std::size(kVst3Seeds), kVst3Dirs,
 	std::size(kVst3Dirs) };
@@ -118,7 +146,8 @@ static const FormatModule kVst2 = { &vst2::scan, &vst2::label_entry, kVst2Bpts,
 	kVst2Seeds, std::size(kVst2Seeds), kVst2Dirs, std::size(kVst2Dirs) };
 static const FormatModule kClap = { &clap::scan, &clap::label, kClapBpts,
 	kClapSeeds, std::size(kClapSeeds), kClapDirs, std::size(kClapDirs) };
-
+static const FormatModule kLv2 = { &lv2::scan, &lv2::label, kLv2Bpts, nullptr,
+	0, nullptr, 0, &lv2::prepare, &lv2::extra_seeds };
 /**
  * @brief Table of format modules for scanning, labelling, and type
  * access
@@ -128,6 +157,7 @@ const FormatModule* get_format_module(Interface iface) {
 	case rv::Interface::VST3: return &kVst3;
 	case rv::Interface::VST2: return &kVst2;
 	case rv::Interface::CLAP: return &kClap;
+	case rv::Interface::LV2:  return &kLv2;
 	default:				  return nullptr;
 	}
 }

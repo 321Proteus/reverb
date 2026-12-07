@@ -15,6 +15,7 @@ const HostModule* get_host_module(Interface iface) {
 	case Interface::VST2: return &vst2::host_module;
 	case Interface::VST3: return &vst3::host_module;
 	case Interface::CLAP: return &clap::host_module;
+	case Interface::LV2:  return &lv2::host_module;
 	default:			  return nullptr;
 	}
 }

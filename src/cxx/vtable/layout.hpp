@@ -62,7 +62,7 @@ int slot_refs(ea_t func);
 
 /**
  * @brief Whether @p target is `__cxa_pure_virtual` / `_purecall`, through one
- * thunk hop
+ * thunk hop. Without a name: a small function that never returns
  */
 bool is_pure_virtual(ea_t target);
 

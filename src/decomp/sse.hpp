@@ -26,6 +26,13 @@ bool sse_load(cexpr_t* e, cexpr_t*& ptr, int& size);
 bool sse_unpacklo64(cexpr_t* e, cexpr_t*& lo, cexpr_t*& hi);
 
 /**
+ * @brief Matches a load of the high 8 bytes and the low ones kept:
+ * `_mm_loadh_ps(&v)`, `_mm_loadh_pd(a, &v)`, `_mm_loadh_pi(a, &v)`;
+ * @p ptr receives the address read
+ */
+bool sse_loadh(cexpr_t* e, cexpr_t*& ptr);
+
+/**
  * @brief The object a load intrinsic reads: all 16 bytes for
  * `_mm_load_si128(&xmmword_X)`, or with @p low the 8 of
  * `_mm_loadl_epi64(&off_X)`

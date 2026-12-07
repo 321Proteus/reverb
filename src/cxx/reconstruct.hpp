@@ -5,7 +5,7 @@
  * @brief Entry point of vtable reconstruction.
  */
 
-#include "ctors.hpp"
+#include "cxx/objects/ctors.hpp"
 #include "cxx/rtti/hierarchy.hpp"
 #include <pro.h>
 

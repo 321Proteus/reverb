@@ -18,21 +18,37 @@
 
 namespace rv::taint {
 
-/** @brief Joins map @p src into @p dst; true if anything grew */
+/**
+ * Memory keys an entry or summary takes at most. Context-insensitive joins of
+ * one method entered on different member objects shift keys by the distance
+ * between them, which can go on forever
+ */
+constexpr size_t MAX_MEM_KEYS = 2048;
+
+/**
+ * @brief Joins map @p src into @p dst, with at most @p cap keys.
+ * @returns True if anything grew
+ */
 template <class K>
-static bool merge_map(
-	std::map<K, taint_val_t>& dst, const std::map<K, taint_val_t>& src) {
+static bool merge_map(std::map<K, taint_val_t>& dst,
+	const std::map<K, taint_val_t>& src, size_t cap = SIZE_MAX) {
 	bool grew = false;
 
-	for (const auto& [k, v] : src)
-		grew |= dst[k].merge(v);
+	for (const auto& [k, v] : src) {
+		auto it = dst.find(k);
+		if (it == dst.end()) {
+			if (v.empty() || dst.size() >= cap) continue;
+			it = dst.emplace(k, taint_val_t()).first;
+		}
+		grew |= it->second.merge(v);
+	}
 
 	return grew;
 }
 
 bool entry_t::merge(const entry_t& o) {
 	const bool a = merge_map(args, o.args);
-	return merge_map(mem, o.mem) || a;
+	return merge_map(mem, o.mem, MAX_MEM_KEYS) || a;
 }
 
 int entry_t::min_args() const {
@@ -48,7 +64,39 @@ int entry_t::min_args() const {
 
 bool summary_t::merge(const summary_t& o) {
 	const bool r = ret.merge(o.ret);
-	return merge_map(mem, o.mem) || r;
+	return merge_map(mem, o.mem, MAX_MEM_KEYS) || r;
+}
+
+// For the log: the keys of after that are new or grew over before
+static bool differs(const taint_val_t& a, const taint_val_t& b) {
+	return a.seeds != b.seeds || a.output != b.output || a.off != b.off ||
+		   a.type.is_ptr() != b.type.is_ptr();
+}
+
+static void key_str(qstring& out, int k) { out.cat_sprnt("arg %d", k); }
+
+static void key_str(qstring& out, const arg_mem_t& k) {
+	if (k.second == OFF_ANY) out.cat_sprnt("*(%d+any)", k.first);
+	else
+		out.cat_sprnt("*(%d%+lld)", k.first, (long long)k.second);
+}
+
+template <class K>
+static void grown(qstring& out, const std::map<K, taint_val_t>& before,
+	const std::map<K, taint_val_t>& after) {
+	constexpr int MAX_KEYS = 6;
+	int n = 0;
+	for (const auto& [k, v] : after) {
+		auto it = before.find(k);
+		if (it != before.end() && !differs(it->second, v)) continue;
+		if (n++ == MAX_KEYS) {
+			out += " ...";
+			return;
+		}
+		out += out.empty() ? "" : " ";
+		key_str(out, k);
+		if (it != before.end()) out += "(grew)";
+	}
 }
 
 bool engine_t::once(ea_t key) { return logged_.insert(key).second; }
@@ -129,7 +177,17 @@ void engine_t::analyze(ea_t ea) {
 
 	if (rec.runs >= lim_.max_runs) {
 		if (once(ea)) {
-			rv_log("Taint: %a walked %d times, stopping", ea, rec.runs);
+			rv_log("Taint: %a walked %d times, stopping (last queued by %s; "
+				   "entry %u arg(s) %u mem, summary %u mem)",
+				ea, rec.runs, rec.why.empty() ? "?" : rec.why.c_str(),
+				unsigned(rec.entry.args.size()), unsigned(rec.entry.mem.size()),
+				unsigned(rec.sum.mem.size()));
+
+			if (rec.entry.mem.size() >= MAX_MEM_KEYS ||
+				rec.sum.mem.size() >= MAX_MEM_KEYS)
+				rv_log("Taint: %a memory keys capped at %u", ea,
+					unsigned(MAX_MEM_KEYS));
+
 			cap_hits_++;
 		}
 		return;
@@ -173,9 +231,26 @@ void engine_t::analyze(ea_t ea) {
 			if (argidx[pos] == k.first) s.mem[{ int(pos), k.second }].merge(v);
 	}
 
-	if (rec.sum.merge(s))
-		for (ea_t c : rec.callers)
+	// for the log of a function walked too often
+	const bool watch = rec.runs >= lim_.max_runs / 2;
+	const summary_t before = watch ? rec.sum : summary_t();
+
+	if (rec.sum.merge(s)) {
+		qstring why;
+		if (watch) {
+
+			why.sprnt("summary of %a: ", ea);
+			qstring keys;
+			if (differs(before.ret, rec.sum.ret)) keys = "ret";
+			grown(keys, before.mem, rec.sum.mem);
+			why += keys;
+		}
+
+		for (ea_t c : rec.callers) {
+			if (watch) funcs_[c].why = why;
 			enqueue(c);
+		}
+	}
 }
 
 /**
@@ -336,8 +411,10 @@ taint_val_t engine_t::on_call(taint_walker_t& w, cexpr_t* call) {
 		return r;
 	}
 
-	if (ts.size() > lim_.max_vtargets)
-		how.sprnt("%u candidates (%s)", unsigned(ts.size()), how.c_str());
+	if (ts.size() > lim_.max_vtargets) {
+		const qstring why = how;
+		how.sprnt("%u candidates (%s)", unsigned(ts.size()), why.c_str());
+	}
 
 	if (once(call->ea)) {
 		call_note_t n;
@@ -429,8 +506,27 @@ taint_val_t engine_t::follow(taint_walker_t& w, cexpr_t* call, ea_t target,
 	// a new class for this can resolve more virtual calls
 	const size_t known = rec.self.size();
 	rec.self.insert(self.begin(), self.end());
+
+	const bool watch = rec.runs >= lim_.max_runs / 2;
+	const entry_t before = watch ? rec.entry : entry_t();
+
 	const bool grew = rec.entry.merge(e);
-	if (grew || rec.self.size() != known) enqueue(callee);
+	if (grew || rec.self.size() != known) {
+		if (watch) {
+			rec.why.sprnt("entry from %a: ", cur_);
+			qstring keys;
+
+			grown(keys, before.args, rec.entry.args);
+			grown(keys, before.mem, rec.entry.mem);
+
+			if (rec.self.size() != known)
+				keys.cat_sprnt("%sself +%u", keys.empty() ? "" : " ",
+					unsigned(rec.self.size() - known));
+			rec.why += keys;
+		}
+
+		enqueue(callee);
+	}
 
 	// what it hands back
 	for (const auto& [k, v] : rec.sum.mem) {

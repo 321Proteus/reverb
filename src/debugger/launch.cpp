@@ -59,7 +59,7 @@ const char* target_host_name() {
 // What the minihost can host, best first. VST2 is last: its detection goes
 // through the ambiguous main export.
 static const Interface kHostable[] = { Interface::VST3, Interface::CLAP,
-	Interface::VST2 };
+	Interface::LV2, Interface::VST2 };
 
 bool plugin_dir(qstring* out) {
 	char path[QMAXPATH] = {};
@@ -280,6 +280,7 @@ std::vector<Interface> hostable_formats() {
 	std::vector<Interface> out;
 	for (Interface i : kHostable)
 		if (g_formats.has(i)) out.push_back(i);
+
 	return out;
 }
 

@@ -351,6 +351,15 @@ class Session:
         os.environ["IDALOG"] = str(self.log_path)  # before the import
         usr = str(parser_idausr(logs=clang_logs))
         base = os.environ.get("IDAUSR") or str(Path.home() / ".idapro")
+
+        if not os.environ.get("IDADIR"):
+            cfg = Path(base.split(os.pathsep)[0]) / "ida-config.json"
+            try:
+                d = json.loads(cfg.read_text())["Paths"]["ida-install-dir"]
+            except (OSError, ValueError, KeyError, TypeError):
+                d = None
+            if d:
+                os.environ["IDADIR"] = d
         if usr not in base.split(os.pathsep):
             os.environ["IDAUSR"] = base + os.pathsep + usr
         import idapro
@@ -399,6 +408,15 @@ class Session:
         if macros is not None and self.ti.get_c_macros() != macros:
             self.ti.set_c_header_path(path)
             self.ti.set_c_macros(macros)
+
+        # Pointers are laid out with the memory model's pointer size, which
+        # IDA's loader sets: for an i386 Mach-O object (the apple32 dummy) it
+        # leaves 64-bit pointers in a 32-bit database, and every pointer of
+        # the til came out 8 bytes
+        want = self.ti.CM_N64 if ABIS[abi].bits == 64 else self.ti.CM_N32_F48
+        cm = ida_ida.inf_get_cc_cm()
+        if cm & self.ti.CM_MASK != want:
+            ida_ida.inf_set_cc_cm((cm & ~self.ti.CM_MASK) | want)
 
     def require_bits(self, abi):
         """-target only changes the builtin typedefs: IDA lays classes out

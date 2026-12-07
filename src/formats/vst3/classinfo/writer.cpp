@@ -9,7 +9,7 @@
 #include "core/log.hpp"
 #include "cxx/rtti/abi.hpp"
 #include "cxx/vtable/apply.hpp"
-#include "cxx/vtable/hexrays.hpp"
+#include "cxx/vtable/ctree.hpp"
 #include "db/read.hpp"
 #include "db/segments.hpp"
 #include "db/types.hpp"

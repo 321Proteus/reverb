@@ -576,8 +576,27 @@ public:
 		}
 
 		const bool shown = gui_->show(plugin_);
-		rv_host_log("gui.show -> %d", shown);
+		resizable_ = gui_->can_resize != nullptr && gui_->can_resize(plugin_);
+		rv_host_log("gui.show -> %d, can_resize -> %d", shown, resizable_);
 		gui_open_ = true;
+		return true;
+	}
+
+	bool editor_resizable() const override { return gui_open_ && resizable_; }
+
+	bool resize_editor(int* width, int* height) override {
+		if (!gui_open_) return false;
+
+		// The plugin may round the size to what it can draw
+		uint32_t w = uint32_t(*width), h = uint32_t(*height);
+		if (gui_->adjust_size != nullptr && !gui_->adjust_size(plugin_, &w, &h))
+			return false;
+		if (w == 0 || h == 0 || !gui_->set_size(plugin_, w, h)) {
+			rv_host_log("gui.set_size(%ux%u) -> false", w, h);
+			return false;
+		}
+		*width = int(w);
+		*height = int(h);
 		return true;
 	}
 
@@ -736,6 +755,7 @@ private:
 	const clap_plugin_state* state_ = nullptr;
 	const clap_plugin_gui* gui_ = nullptr;
 	bool gui_open_ = false;
+	bool resizable_ = false; ///< gui.can_resize
 	bool note_in_ = false;
 	bool active_ = false;
 	bool process_failed_ = false;

@@ -34,5 +34,8 @@ extern const HostModule host_module;
 namespace clap {
 extern const HostModule host_module;
 }
+namespace lv2 {
+extern const HostModule host_module;
+}
 
 } // namespace rv

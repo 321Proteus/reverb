@@ -27,7 +27,10 @@ struct Display;
 typedef unsigned long XWindow;
 typedef unsigned long Atom;
 
+constexpr int kConfigureNotify = 22;
 constexpr int kClientMessage = 33;
+constexpr long kStructureNotifyMask = 1L << 17;
+constexpr long kPMinSize = 1L << 4, kPMaxSize = 1L << 5;
 
 struct XClientMessageEvent {
 	int type;
@@ -40,10 +43,39 @@ struct XClientMessageEvent {
 	long l[5];
 };
 
+struct XConfigureEvent {
+	int type;
+	unsigned long serial;
+	int send_event;
+	Display* display;
+	XWindow event;
+	XWindow window;
+	int x, y;
+	int width, height;
+	int border_width;
+	XWindow above;
+	int override_redirect;
+};
+
 union XEvent {
 	int type;
 	XClientMessageEvent xclient;
+	XConfigureEvent xconfigure;
 	long pad[24];
+};
+
+struct XSizeHints {
+	long flags;
+	int x, y;
+	int width, height;
+	int min_width, min_height;
+	int max_width, max_height;
+	int width_inc, height_inc;
+	struct {
+		int x, y;
+	} min_aspect, max_aspect;
+	int base_width, base_height;
+	int win_gravity;
 };
 
 struct XErrorEvent {
@@ -77,6 +109,15 @@ struct Xlib {
 	int (*ConnectionNumber)(Display*);
 	int (*ResizeWindow)(Display*, XWindow, unsigned, unsigned);
 	XErrorHandler (*SetErrorHandler)(XErrorHandler);
+	int (*ReparentWindow)(Display*, XWindow, XWindow, int, int);
+	int (*MapWindow)(Display*, XWindow);
+	int (*GetGeometry)(Display*, XWindow, XWindow*, int*, int*, unsigned*,
+		unsigned*, unsigned*, unsigned*);
+	int (*QueryTree)(
+		Display*, XWindow, XWindow*, XWindow*, XWindow**, unsigned*);
+	int (*Free)(void*);
+	int (*SelectInput)(Display*, XWindow, long);
+	void (*SetWMNormalHints)(Display*, XWindow, XSizeHints*);
 };
 
 Xlib x;
@@ -135,7 +176,12 @@ bool open_display(std::string* error) {
 			{ &x.Flush, "XFlush" },
 			{ &x.ConnectionNumber, "XConnectionNumber" },
 			{ &x.ResizeWindow, "XResizeWindow" },
-			{ &x.SetErrorHandler, "XSetErrorHandler" } };
+			{ &x.SetErrorHandler, "XSetErrorHandler" },
+			{ &x.ReparentWindow, "XReparentWindow" },
+			{ &x.MapWindow, "XMapWindow" }, { &x.GetGeometry, "XGetGeometry" },
+			{ &x.QueryTree, "XQueryTree" }, { &x.Free, "XFree" },
+			{ &x.SelectInput, "XSelectInput" },
+			{ &x.SetWMNormalHints, "XSetWMNormalHints" } };
 
 		for (const Sym& s : syms) {
 			void* p = dlsym(lib, s.name);
@@ -172,6 +218,10 @@ public:
 			unsigned(height), 0, 0, x.BlackPixel(g_display, screen));
 		x.StoreName(g_display, window_, title.c_str());
 		x.SetWMProtocols(g_display, window_, &g_wm_delete, 1);
+		x.SelectInput(g_display, window_, kStructureNotifyMask);
+		width_ = width;
+		height_ = height;
+		pin_size();
 		x.Flush(g_display);
 		g_windows.push_back(this);
 	}
@@ -188,8 +238,37 @@ public:
 	}
 
 	void resize(int width, int height) override {
+		width_ = width;
+		height_ = height;
+		pin_size();
 		x.ResizeWindow(g_display, window_, unsigned(width), unsigned(height));
 		x.Flush(g_display);
+	}
+
+	void set_resizable(bool resizable) override {
+		resizable_ = resizable;
+		pin_size();
+		x.Flush(g_display);
+	}
+
+	// A new size, from the window manager (the user dragging an edge) or
+	// from resize()
+	void on_configure(const XConfigureEvent& e) {
+		if (e.window != window_ || (e.width == width_ && e.height == height_))
+			return;
+
+		int w = e.width, h = e.height;
+		if (!resizable_ || !on_resizing || !on_resizing(&w, &h)) {
+			w = width_;
+			h = height_;
+		}
+		width_ = w;
+		height_ = h;
+		// The editor took another size than the window has
+		if (w != e.width || h != e.height) {
+			x.ResizeWindow(g_display, window_, unsigned(w), unsigned(h));
+			x.Flush(g_display);
+		}
 	}
 
 	void show() override {
@@ -204,13 +283,30 @@ public:
 	}
 
 private:
+	/// Asks the window manager to keep a fixed window at its size
+	void pin_size() {
+		XSizeHints hints{};
+		if (!resizable_) {
+			hints.flags = kPMinSize | kPMaxSize;
+			hints.min_width = hints.max_width = width_;
+			hints.min_height = hints.max_height = height_;
+		}
+		x.SetWMNormalHints(g_display, window_, &hints);
+	}
+
 	XWindow window_ = 0;
+	int width_ = 0, height_ = 0; ///< The editor's size
+	bool resizable_ = false;
 };
 
 void dispatch_x_events() {
 	while (x.Pending(g_display) > 0) {
 		XEvent e;
 		x.NextEvent(g_display, &e);
+		if (e.type == kConfigureNotify) {
+			for (X11Window* w : std::vector<X11Window*>(g_windows))
+				w->on_configure(e.xconfigure);
+		}
 		if (e.type != kClientMessage) continue;
 		for (X11Window* w : std::vector<X11Window*>(g_windows))
 			w->on_client_message(e.xclient);
@@ -232,6 +328,37 @@ uint32_t fd_flags(short revents) {
 } // namespace
 
 const char* init_process() { return nullptr; }
+
+void embed_child(const Parent& parent, void* child, int* width, int* height) {
+	*width = *height = 0;
+	if (g_display == nullptr) return;
+
+	const XWindow w = XWindow(uintptr_t(child));
+	const XWindow into = XWindow(uintptr_t(parent.handle));
+
+	XWindow root = 0, up = 0, *kids = nullptr;
+	unsigned n = 0;
+	if (x.QueryTree(g_display, w, &root, &up, &kids, &n) != 0 && kids)
+		x.Free(kids);
+	if (up != into) x.ReparentWindow(g_display, w, into, 0, 0);
+	x.MapWindow(g_display, w);
+
+	int px = 0, py = 0;
+	unsigned cw = 0, ch = 0, border = 0, depth = 0;
+	if (x.GetGeometry(
+			g_display, w, &root, &px, &py, &cw, &ch, &border, &depth) != 0) {
+		*width = int(cw);
+		*height = int(ch);
+	}
+	x.Flush(g_display);
+}
+
+void resize_child(const Parent&, void* child, int width, int height) {
+	if (g_display == nullptr) return;
+	x.ResizeWindow(g_display, XWindow(uintptr_t(child)), unsigned(width),
+		unsigned(height));
+	x.Flush(g_display);
+}
 
 std::unique_ptr<Window> create_window(
 	const std::string& title, int width, int height, std::string* error) {
