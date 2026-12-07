@@ -106,8 +106,8 @@ void editor_window_tick(PluginHost& host) {
 		if (g_resize.refused)
 			rv_host_log("editor resize refused by the plugin");
 		else
-			rv_host_log("editor resized to %dx%d", g_resize.width,
-				g_resize.height);
+			rv_host_log(
+				"editor resized to %dx%d", g_resize.width, g_resize.height);
 	}
 }
 
