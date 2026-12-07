@@ -280,4 +280,19 @@ bool read_manifest(const std::string& manifest, const std::string& binary,
 	return true;
 }
 
+bool read_ui_features(const std::string& manifest, subject_t& ui) {
+	ttl::graph_t g;
+	std::string err;
+	if (!ttl::load_file(g, manifest, &err) && g.size() == 0) return false;
+
+	const ttl::term_t node = ttl::term_t::iri(ui.uri);
+	std::vector<std::string> errors;
+	ttl::follow_see_also(
+		g, node, ttl::iri_dir(ttl::file_iri(manifest)), &errors);
+
+	ui.required = iris(g, node, ns::LV2 + "requiredFeature");
+	ui.optional = iris(g, node, ns::LV2 + "optionalFeature");
+	return true;
+}
+
 } // namespace rv::lv2

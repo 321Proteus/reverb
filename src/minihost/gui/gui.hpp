@@ -46,6 +46,17 @@ public:
 	/// Sets the size of the area the editor fills
 	virtual void resize(int width, int height) = 0;
 	virtual void show() = 0;
+	/**
+	 * @brief Lets the user resize the window (on_resizing then takes each
+	 * size), or keeps it at the size resize() sets
+	 */
+	virtual void set_resizable(bool resizable) = 0;
+	/**
+	 * @brief The user is resizing the window: called with the size of the
+	 * area the editor fills, which it may change
+	 * @return false to keep the window's size
+	 */
+	std::function<bool(int* width, int* height)> on_resizing;
 	/// Called with the new scale when the window moves to a screen of
 	/// another DPI (Windows)
 	std::function<void(double scale)> on_scale_changed;
@@ -71,6 +82,12 @@ std::unique_ptr<Window> create_window(
  * @param[out] width, height its size, 0 if it can't be told
  */
 void embed_child(const Parent& parent, void* child, int* width, int* height);
+
+/**
+ * @brief Sets the size of @p child, a widget embed_child() embedded in
+ * @p parent: for editors that the host resizes (LV2)
+ */
+void resize_child(const Parent& parent, void* child, int width, int height);
 
 /**
  * @brief Runs the main thread's events, timers and watched descriptors for

@@ -373,8 +373,42 @@ public:
 			*width = rect.right - rect.left;
 			*height = rect.bottom - rect.top;
 		}
-		rv_host_log("IPlugView::getSize -> %dx%d%s", *width, *height,
-			v->canResize(view_) == kResultTrue ? ", resizable" : "");
+		resizable_ = v->canResize(view_) == kResultTrue;
+		rv_host_log("IPlugView::getSize -> %dx%d, canResize -> %s", *width,
+			*height, resizable_ ? "yes" : "no");
+		return true;
+	}
+
+	bool editor_resizable() const override {
+		return view_ != nullptr && resizable_;
+	}
+
+	bool resize_editor(int* width, int* height) override {
+		if (view_ == nullptr) return false;
+		IPlugView_vtbl* v = view_->__vftable;
+
+		// The view may round the size to what it can draw
+		ViewRect r = { 0, 0, *width, *height };
+		const tresult c = v->checkSizeConstraint(view_, &r);
+		if (c != kResultTrue && c != kResultOk) {
+			r = { 0, 0, *width, *height };
+			if (!constraint_logged_) {
+				rv_host_log("IPlugView::checkSizeConstraint -> %d, the size "
+							"is taken as asked (logged once)",
+					c);
+				constraint_logged_ = true;
+			}
+		}
+		if (r.right - r.left <= 0 || r.bottom - r.top <= 0) return false;
+
+		const tresult s = v->onSize(view_, &r);
+		if (s != kResultOk && s != kResultTrue) {
+			rv_host_log("IPlugView::onSize(%dx%d) -> %d", r.right - r.left,
+				r.bottom - r.top, s);
+			return false;
+		}
+		*width = r.right - r.left;
+		*height = r.bottom - r.top;
 		return true;
 	}
 
@@ -616,6 +650,8 @@ private:
 	bool connected_ = false;
 	IPlugView* view_ = nullptr;
 	bool attached_ = false;
+	bool resizable_ = false;		 ///< IPlugView::canResize
+	bool constraint_logged_ = false; ///< checkSizeConstraint failed
 	bool events_in_ = false;
 	bool active_ = false;
 	bool process_failed_ = false;

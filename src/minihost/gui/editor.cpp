@@ -5,10 +5,21 @@
 #include "editor.hpp"
 #include "gui.hpp"
 #include "minihost/host.hpp"
+#include <chrono>
 
 namespace rv::host {
 
 static std::unique_ptr<gui::Window> g_window;
+
+// The user's resizing, logged once it settles
+using Clock = std::chrono::steady_clock;
+constexpr auto kResizeSettled = std::chrono::milliseconds(300);
+static struct {
+	bool pending = false;
+	bool refused = false;
+	int width = 0, height = 0;
+	Clock::time_point last;
+} g_resize;
 
 // Until the editor tells its size
 constexpr int kDefaultWidth = 640, kDefaultHeight = 480;
@@ -46,6 +57,22 @@ bool open_editor_window(PluginHost& host, const std::string& title) {
 		int w = 0, h = 0;
 		if (host.set_editor_scale(scale, &w, &h)) resize_editor_window(w, h);
 	};
+	// The user's resizing goes through the plugin, which may adjust it
+	const bool resizable = host.editor_resizable();
+	g_window->set_resizable(resizable);
+	if (resizable) {
+		g_window->on_resizing = [&host](int* w, int* h) {
+			const bool ok = host.resize_editor(w, h);
+			g_resize.pending = true;
+			g_resize.refused = !ok;
+			g_resize.width = *w;
+			g_resize.height = *h;
+			g_resize.last = Clock::now();
+			return ok;
+		};
+	}
+	g_resize.pending = false;
+
 	g_window->show();
 	const double scale = g_window->parent().scale;
 	if (scale != 1.0)
@@ -56,6 +83,8 @@ bool open_editor_window(PluginHost& host, const std::string& title) {
 		rv_host_log("Editor open (%dx%d): 'gui close' or its window's close "
 					"button closes it",
 			width, height);
+	if (resizable)
+		rv_host_log("The editor is resizable: drag its window's edges");
 	return true;
 }
 
@@ -70,6 +99,16 @@ bool editor_window_open() { return g_window != nullptr; }
 
 void editor_window_tick(PluginHost& host) {
 	if (g_window && g_window->close_requested()) close_editor_window(host);
+
+	if (g_window && g_resize.pending &&
+		Clock::now() - g_resize.last >= kResizeSettled) {
+		g_resize.pending = false;
+		if (g_resize.refused)
+			rv_host_log("editor resize refused by the plugin");
+		else
+			rv_host_log("editor resized to %dx%d", g_resize.width,
+				g_resize.height);
+	}
 }
 
 bool resize_editor_window(int width, int height) {

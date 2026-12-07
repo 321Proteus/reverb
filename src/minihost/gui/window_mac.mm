@@ -10,9 +10,14 @@
 #include "loop.hpp"
 #import <Cocoa/Cocoa.h>
 
+namespace rv::host::gui {
+class Window;
+}
+
 @interface RVWindowDelegate : NSObject <NSWindowDelegate> {
 @public
   bool *close_requested;
+  rv::host::gui::Window *owner;
 }
 @end
 
@@ -22,6 +27,21 @@
   if (close_requested)
     *close_requested = true;
   return NO;
+}
+
+// The user drags an edge: the editor may adjust the size first
+- (NSSize)windowWillResize:(NSWindow *)sender toSize:(NSSize)frameSize {
+  if (owner == nullptr || !owner->on_resizing)
+    return frameSize;
+
+  const NSRect frame = NSMakeRect(0, 0, frameSize.width, frameSize.height);
+  const NSSize content = [sender contentRectForFrameRect:frame].size;
+  int w = int(content.width), h = int(content.height);
+  if (!owner->on_resizing(&w, &h))
+    return [sender frame].size;
+
+  const NSRect wanted = NSMakeRect(0, 0, w, h);
+  return [sender frameRectForContentRect:wanted].size;
 }
 @end
 
@@ -56,6 +76,7 @@ public:
 
       delegate_ = [RVWindowDelegate new];
       delegate_->close_requested = &close_requested_;
+      delegate_->owner = this;
       [window_ setDelegate:delegate_];
       [window_ center];
     }
@@ -82,6 +103,15 @@ public:
     [window_
         setFrameTopLeftPoint:NSMakePoint(frame.origin.x,
                                          frame.origin.y + frame.size.height)];
+  }
+
+  void set_resizable(bool resizable) override {
+    NSWindowStyleMask style = [window_ styleMask];
+    if (resizable)
+      style |= NSWindowStyleMaskResizable;
+    else
+      style &= ~NSWindowStyleMaskResizable;
+    [window_ setStyleMask:style];
   }
 
   void show() override {
@@ -117,6 +147,10 @@ void embed_child(const Parent &parent, void *child, int *width, int *height) {
     *width = int(size.width);
     *height = int(size.height);
   }
+}
+
+void resize_child(const Parent &, void *child, int width, int height) {
+  [(NSView *)child setFrameSize:NSMakeSize(width, height)];
 }
 
 bool watch_fd(int, uint32_t, std::function<void(int, uint32_t)>) {

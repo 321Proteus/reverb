@@ -375,6 +375,14 @@ public:
 		return true;
 	}
 
+	bool editor_resizable() const override {
+		return ui_ && ui_->is_open() && ui_->resizable();
+	}
+
+	bool resize_editor(int* width, int* height) override {
+		return ui_ && ui_->resize(*width, *height);
+	}
+
 	void close_editor() override {
 		ui_open_ = false;
 		if (ui_) ui_->close();

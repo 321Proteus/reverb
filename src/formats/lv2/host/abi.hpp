@@ -270,6 +270,7 @@ constexpr const char* kTimeBeatUnit = RV_LV2_NS "ext/time#beatUnit";
 constexpr const char* kTimeBeatsPerBar = RV_LV2_NS "ext/time#beatsPerBar";
 constexpr const char* kTimeBeatsPerMinute = RV_LV2_NS "ext/time#beatsPerMinute";
 
+constexpr const char* kUiNs = RV_LV2_NS "extensions/ui#";
 constexpr const char* kUiParent = RV_LV2_NS "extensions/ui#parent";
 constexpr const char* kUiResize = RV_LV2_NS "extensions/ui#resize";
 constexpr const char* kUiPortMap = RV_LV2_NS "extensions/ui#portMap";

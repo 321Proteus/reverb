@@ -9,15 +9,12 @@
  */
 #include "abi.hpp"
 #include "formats/lv2/bundle/model.hpp"
+#include "minihost/gui/gui.hpp"
 #include "minihost/platform.hpp"
 #include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
-
-namespace rv::host::gui {
-struct Parent;
-}
 
 namespace rv::lv2 {
 
@@ -78,6 +75,9 @@ public:
 
 	bool found() const { return ui_ != nullptr; }
 	bool is_open() const { return handle_ != nullptr; }
+	/// The user may resize it: its Turtle has neither ui:noUserResize nor
+	/// ui:fixedSize
+	bool resizable() const { return resizable_; }
 
 	/**
 	 * @brief Loads the UI's binary (once) and creates the UI in @p parent,
@@ -98,6 +98,12 @@ public:
 	/// port_event() sends with, and atom:atomTransfer
 	uint32_t event_transfer() const { return event_transfer_; }
 	uint32_t atom_transfer() const { return atom_transfer_; }
+
+	/**
+	 * @brief The user resized the window: the widget takes
+	 * @p width x @p height, and the UI is told when it has ui:resize
+	 */
+	bool resize(int width, int height);
 
 	/// Calls port_event(): the value of port @p index changed
 	void port_event(
@@ -129,6 +135,7 @@ private:
 	const subject_t* ui_ = nullptr;		///< In the bundle
 	const subject_t* plugin_ = nullptr; ///< Its plugin
 	std::string bundle_dir_;
+	bool resizable_ = false;
 
 	/// The plugin's options, then ui:scaleFactor and ui:updateRate
 	void make_options(double scale);
@@ -136,6 +143,8 @@ private:
 	host::SharedLib lib_;
 	const abi::LV2UI_Descriptor* desc_ = nullptr;
 	abi::LV2UI_Handle handle_ = nullptr;
+	abi::LV2UI_Widget widget_ = nullptr;
+	host::gui::Parent parent_{};
 	const abi::LV2UI_Idle_Interface* idle_ = nullptr;
 	const abi::LV2UI_Show_Interface* show_ = nullptr;
 

@@ -4,6 +4,8 @@
  */
 #include "ui.hpp"
 #include "features.hpp"
+#include "formats/lv2/bundle/manifest.hpp"
+#include <algorithm>
 #include "minihost/gui/editor.hpp"
 #include "minihost/gui/gui.hpp"
 #include "minihost/host.hpp"
@@ -87,8 +89,22 @@ bool Ui::find(const bundle_t& bu, const subject_t& plugin,
 		}
 
 		ui_ = s;
-		rv_host_log(
-			"UI %s: %s in %s", uri.c_str(), kUiClass, s->binary.c_str());
+
+		// Its features are in its own Turtle
+		subject_t ui = *s;
+		read_ui_features(bundle_dir + "manifest.ttl", ui);
+		auto has = [&ui](const char* f) {
+			const std::string uri = std::string(kUiNs) + f;
+			return std::count(ui.required.begin(), ui.required.end(), uri) +
+					   std::count(ui.optional.begin(), ui.optional.end(),
+						   uri) !=
+				   0;
+		};
+		resizable_ = !has("noUserResize") && !has("fixedSize");
+
+		rv_host_log("UI %s: %s in %s, %s", uri.c_str(), kUiClass,
+			s->binary.c_str(),
+			resizable_ ? "resizable" : "of a fixed size (by its Turtle)");
 		return true;
 	}
 
@@ -153,6 +169,7 @@ bool Ui::open(const host::gui::Parent& parent, const LV2_Descriptor* desc,
 	list_[n] = nullptr;
 
 	LV2UI_Widget widget = nullptr;
+	parent_ = parent;
 	handle_ = desc_->instantiate(desc_, plugin_->uri.c_str(),
 		bundle_dir_.c_str(), &Ui::write, this, &widget, list_);
 	rv_host_log("UI instantiate -> %p, widget %p", handle_, widget);
@@ -172,6 +189,7 @@ bool Ui::open(const host::gui::Parent& parent, const LV2_Descriptor* desc,
 	}
 
 	host::gui::embed_child(parent, widget, width, height);
+	widget_ = widget;
 	return true;
 }
 
@@ -218,6 +236,21 @@ void Ui::set_scale(double scale) {
 	rv_host_log("UI options.set(scaleFactor %.2f) -> %u", scale, status);
 }
 
+bool Ui::resize(int width, int height) {
+	if (handle_ == nullptr || widget_ == nullptr) return false;
+
+	host::gui::resize_child(parent_, widget_, width, height);
+
+	// The UI's own ui:resize, the host's way of telling it
+	auto* r = (const LV2UI_Resize*)desc_->extension_data(kUiResize);
+	if (r != nullptr && r->ui_resize != nullptr &&
+		r->ui_resize(handle_, width, height) != 0) {
+		rv_host_log("UI ui_resize(%dx%d) failed", width, height);
+		return false;
+	}
+	return true;
+}
+
 void Ui::port_event(
 	uint32_t index, uint32_t size, uint32_t protocol, const void* buffer) {
 	if (handle_ != nullptr && desc_->port_event != nullptr)
@@ -233,6 +266,7 @@ void Ui::close() {
 	if (handle_ == nullptr) return;
 	if (desc_->cleanup != nullptr) desc_->cleanup(handle_);
 	handle_ = nullptr;
+	widget_ = nullptr;
 	idle_ = nullptr;
 	show_ = nullptr;
 	rv_host_log("UI cleanup");

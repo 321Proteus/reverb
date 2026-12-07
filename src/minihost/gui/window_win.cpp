@@ -62,17 +62,17 @@ std::wstring widen(const std::string& s) {
 	return w;
 }
 
-/** @brief The outer size of a window whose client area is @p width x @p height,
- * with the frame of @p dpi (the frame grows with it in a per-monitor aware
- * process)
+/** @brief The outer size of a window of @p style whose client area is
+ * @p width x @p height, with the frame of @p dpi (the frame grows with it in
+ * a per-monitor aware process)
  */
-SIZE outer_size(int width, int height, UINT dpi) {
+SIZE outer_size(int width, int height, UINT dpi, DWORD style = kStyle) {
 	RECT r = { 0, 0, width, height };
 	using Fn = BOOL(WINAPI*)(LPRECT, DWORD, BOOL, DWORD, UINT);
 	static const Fn adjust = user32<Fn>("AdjustWindowRectExForDpi");
-	if (adjust != nullptr) adjust(&r, kStyle, FALSE, 0, dpi);
+	if (adjust != nullptr) adjust(&r, style, FALSE, 0, dpi);
 	else
-		AdjustWindowRectEx(&r, kStyle, FALSE, 0);
+		AdjustWindowRectEx(&r, style, FALSE, 0);
 	return { r.right - r.left, r.bottom - r.top };
 }
 
@@ -93,9 +93,48 @@ public:
 	}
 
 	void resize(int width, int height) override {
-		const SIZE s = outer_size(width, height, dpi_of(hwnd_));
+		const SIZE s = outer_size(width, height, dpi_of(hwnd_), style());
 		SetWindowPos(hwnd_, nullptr, 0, 0, s.cx, s.cy,
 			SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+	}
+
+	void set_resizable(bool resizable) override {
+		// The client area keeps its size, the frame changes
+		RECT client{};
+		GetClientRect(hwnd_, &client);
+		const DWORD style =
+			resizable ? kStyle | WS_THICKFRAME : kStyle & ~WS_THICKFRAME;
+		SetWindowLongPtrW(hwnd_, GWL_STYLE, style);
+		const SIZE s = outer_size(client.right - client.left,
+			client.bottom - client.top, dpi_of(hwnd_), style);
+		SetWindowPos(hwnd_, nullptr, 0, 0, s.cx, s.cy,
+			SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+	}
+
+	void sizing(WPARAM edge, RECT* r) {
+		if (!on_resizing) return;
+
+		const SIZE frame = outer_size(0, 0, dpi_of(hwnd_), style());
+		int w = (r->right - r->left) - frame.cx;
+		int h = (r->bottom - r->top) - frame.cy;
+		if (!on_resizing(&w, &h)) {
+			RECT now{};
+			GetWindowRect(hwnd_, &now);
+			*r = now;
+			return;
+		}
+
+		// The edges the user doesn't hold stay
+		const LONG ow = w + frame.cx, oh = h + frame.cy;
+		if (edge == WMSZ_LEFT || edge == WMSZ_TOPLEFT ||
+			edge == WMSZ_BOTTOMLEFT)
+			r->left = r->right - ow;
+		else
+			r->right = r->left + ow;
+		if (edge == WMSZ_TOP || edge == WMSZ_TOPLEFT || edge == WMSZ_TOPRIGHT)
+			r->top = r->bottom - oh;
+		else
+			r->bottom = r->top + oh;
 	}
 
 	void request_close() { close_requested_ = true; }
@@ -113,6 +152,8 @@ public:
 	}
 
 private:
+	DWORD style() const { return DWORD(GetWindowLongPtrW(hwnd_, GWL_STYLE)); }
+
 	HWND hwnd_;
 };
 
@@ -122,6 +163,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 		// The editor goes first, the owner closes the window after it
 		if (w != nullptr) w->request_close();
 		return 0;
+	}
+	if (msg == WM_SIZING && w != nullptr) {
+		w->sizing(wp, (RECT*)lp);
+		return TRUE;
 	}
 	if (msg == WM_DPICHANGED && w != nullptr) {
 		w->dpi_changed(HIWORD(wp), *(const RECT*)lp);
@@ -187,6 +232,11 @@ void embed_child(const Parent& parent, void* child, int* width, int* height) {
 	const bool sized = GetClientRect(hwnd, &r) != 0;
 	*width = sized ? int(r.right - r.left) : 0;
 	*height = sized ? int(r.bottom - r.top) : 0;
+}
+
+void resize_child(const Parent&, void* child, int width, int height) {
+	SetWindowPos((HWND)child, nullptr, 0, 0, width, height,
+		SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 bool watch_fd(int, uint32_t, std::function<void(int, uint32_t)>) {

@@ -261,6 +261,15 @@ public:
 		const gui::Parent& parent, int* width, int* height) {
 		return false;
 	}
+	/// After open_editor(): true if the user may resize the editor
+	virtual bool editor_resizable() const { return false; }
+	/**
+	 * @brief The user resizes the editor's window to @p width x @p height:
+	 * the plugin may adjust the size, then takes it
+	 * @param[in,out] width, height the size asked, then the one taken
+	 * @return false if it refused: the window keeps its size
+	 */
+	virtual bool resize_editor(int* width, int* height) { return false; }
 	/// Undoes open_editor()
 	virtual void close_editor() {}
 	/**

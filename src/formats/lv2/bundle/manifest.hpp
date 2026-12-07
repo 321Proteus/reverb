@@ -34,4 +34,13 @@ bool names_binary(const std::string& manifest, const std::string& binary,
 bool read_manifest(const std::string& manifest, const std::string& binary,
 	const std::set<std::string>& uris, bundle_t& out);
 
+/**
+ * @brief For hosting: fills the features of @p ui (its required and
+ * optional ones), read from the manifest at @p manifest and the UI's own
+ * Turtle files, which read_manifest() follows only for a UI binary
+ *
+ * @return false if the manifest couldn't be read
+ */
+bool read_ui_features(const std::string& manifest, subject_t& ui);
+
 } // namespace rv::lv2
