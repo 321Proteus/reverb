@@ -68,10 +68,11 @@ public:
 	 * @brief Picks the UI of @p plugin that the minihost can embed: one of
 	 * its ui:ui, of this OS's toolkit, with a binary in @p bu. Logs which
 	 * @param bundle_dir the bundle's path, with a trailing separator
+	 * @param prefer the URI of the UI to take if it fits, or empty
 	 * @return false if there is none
 	 */
 	bool find(const bundle_t& bu, const subject_t& plugin,
-		const std::string& bundle_dir);
+		const std::string& bundle_dir, const std::string& prefer = {});
 
 	bool found() const { return ui_ != nullptr; }
 	bool is_open() const { return handle_ != nullptr; }

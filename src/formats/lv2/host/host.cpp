@@ -96,10 +96,13 @@ public:
 
 		if (!read_bundle(file)) return false;
 
-		const std::vector<const subject_t*> plugins = this_binary();
+		// A UI's binary: its plugin is loaded, and opens this UI
+		host::SharedLib* entry = &lib;
+		std::vector<const subject_t*> plugins = this_binary();
 		if (plugins.empty()) {
-			rv_host_log("manifest.ttl names no plugin in %s", file.c_str());
-			return false;
+			if (!load_ui_plugin(file)) return false;
+			entry = &plugin_lib_;
+			plugins = this_binary();
 		}
 
 		for (size_t i = 0; i < plugins.size(); i++) {
@@ -123,7 +126,7 @@ public:
 		}
 
 		host::step("entry");
-		if (!find_descriptor(lib)) return false;
+		if (!find_descriptor(*entry)) return false;
 
 		for (const std::string& f : plugin_->required)
 			if (!features_.provides(f))
@@ -149,7 +152,7 @@ public:
 		ui_ = std::make_unique<Ui>(features_,
 			[this](uint32_t index, uint32_t size, uint32_t protocol,
 				const void* buf) { on_ui_write(index, size, protocol, buf); });
-		ui_->find(bundle_info_, *plugin_, bundle_);
+		ui_->find(bundle_info_, *plugin_, bundle_, ui_uri_);
 
 		return instantiate(LOAD_RATE, LOAD_BLOCK);
 	}
@@ -401,6 +404,7 @@ public:
 			lib_desc_->cleanup(lib_desc_->handle);
 		lib_desc_ = nullptr;
 		desc_ = nullptr;
+		plugin_lib_.close();
 	}
 
 private:
@@ -420,6 +424,44 @@ private:
 		return true;
 	}
 
+	/**
+	 * @brief @p file holds no plugin: if it is a UI's binary, reads the
+	 * bundle again for the UI's plugin and loads the plugin's binary
+	 * (into plugin_lib_). The UI is the one opened (ui_uri_)
+	 */
+	bool load_ui_plugin(const std::string& file) {
+		const subject_t* ui = nullptr;
+		for (const subject_t& s : bundle_info_.subjects)
+			if (s.ours && s.is_ui && !s.plugin.empty()) ui = &s;
+
+		const subject_t* plugin = nullptr;
+		if (ui != nullptr)
+			for (const subject_t& s : bundle_info_.subjects)
+				if (!s.is_ui && s.uri == ui->plugin) plugin = &s;
+
+		if (plugin == nullptr) {
+			rv_host_log("manifest.ttl names no plugin in %s%s", file.c_str(),
+				ui != nullptr ? ", and not the plugin of its UI" : "");
+			return false;
+		}
+
+		ui_uri_ = ui->uri;
+		const std::string binary = plugin->binary;
+		rv_host_log("%s is the binary of the UI %s: loading its plugin, "
+					"%s, from %s",
+			file.c_str(), ui_uri_.c_str(), plugin->uri.c_str(), binary.c_str());
+
+		bundle_info_ = {};
+		if (!read_bundle(binary)) return false;
+
+		std::string err;
+		if (!plugin_lib_.open(bundle_ + binary, err)) {
+			rv_host_log("can't load %s: %s", binary.c_str(), err.c_str());
+			return false;
+		}
+		return true;
+	}
+
 	/// The plugins the manifest says are in this binary, in its order
 	std::vector<const subject_t*> this_binary() const {
 		std::vector<const subject_t*> out;
@@ -434,11 +476,16 @@ private:
 		auto lib_fn =
 			(LV2_Lib_Descriptor_Function)lib.sym("lv2_lib_descriptor");
 
-		if (fn == nullptr && lib_fn != nullptr) {
+		// lv2_lib_descriptor first, as lilv
+		if (lib_fn != nullptr) {
 			lib_desc_ = lib_fn(bundle_.c_str(),
 				features_.get(LOAD_RATE, LOAD_BLOCK, ATOM_SIZE));
-			rv_host_log("entry point: lv2_lib_descriptor @ %p -> %p",
-				(void*)lib_fn, (const void*)lib_desc_);
+			rv_host_log("entry point: lv2_lib_descriptor @ %p -> %p%s",
+				(void*)lib_fn, (const void*)lib_desc_,
+				fn != nullptr ? " (lv2_descriptor is exported too)" : "");
+			if (lib_desc_ != nullptr) fn = nullptr;
+			else if (fn != nullptr)
+				rv_host_log("entry point: lv2_descriptor @ %p", (void*)fn);
 		} else if (fn != nullptr)
 			rv_host_log("entry point: lv2_descriptor @ %p", (void*)fn);
 		else {
@@ -908,6 +955,9 @@ private:
 	std::string bundle_; ///< The directory, with its separator
 	bundle_t bundle_info_;
 	const subject_t* plugin_ = nullptr; ///< In bundle_info_
+
+	host::SharedLib plugin_lib_; ///< The plugin's, when given its UI's
+	std::string ui_uri_;		 ///< The UI of the binary given, if one
 
 	Features features_;
 	std::unique_ptr<Events> events_;

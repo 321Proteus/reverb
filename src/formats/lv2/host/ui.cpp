@@ -66,11 +66,17 @@ Ui::Ui(Features& features, WriteFn on_write)
 Ui::~Ui() { unload(); }
 
 bool Ui::find(const bundle_t& bu, const subject_t& plugin,
-	const std::string& bundle_dir) {
+	const std::string& bundle_dir, const std::string& prefer) {
 	plugin_ = &plugin;
 	bundle_dir_ = bundle_dir;
 
-	for (const std::string& uri : plugin.uis) {
+	std::vector<std::string> uis = plugin.uis;
+	auto it = std::find(uis.begin(), uis.end(), prefer);
+	if (it != uis.end()) std::rotate(uis.begin(), it, it + 1);
+	else if (!prefer.empty())
+		rv_host_log("UI %s: not a ui:ui of the plugin", prefer.c_str());
+
+	for (const std::string& uri : uis) {
 		const subject_t* s = nullptr;
 		for (const subject_t& c : bu.subjects)
 			if (c.is_ui && c.uri == uri) s = &c;
@@ -96,8 +102,8 @@ bool Ui::find(const bundle_t& bu, const subject_t& plugin,
 		auto has = [&ui](const char* f) {
 			const std::string uri = std::string(kUiNs) + f;
 			return std::count(ui.required.begin(), ui.required.end(), uri) +
-					   std::count(ui.optional.begin(), ui.optional.end(),
-						   uri) !=
+					   std::count(
+						   ui.optional.begin(), ui.optional.end(), uri) !=
 				   0;
 		};
 		resizable_ = !has("noUserResize") && !has("fixedSize");
